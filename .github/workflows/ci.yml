@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package and dev checks
+        run: python -m pip install -e ".[test]" mypy black
+      - name: Run unit and contract tests
+        run: python -m pytest -q
+      - name: Run strict type check
+        run: python -m mypy --strict contextscope benchmarks tests tools
+      - name: Check formatting
+        run: python -m black --check contextscope benchmarks tests tools
+      - name: Verify release privacy allowlist
+        run: python tools/check_release.py
+      - name: Offline CLI and quick benchmark smoke test
+        run: |
+          python -m contextscope analyze --input benchmarks/expected/synthetic.jsonl > /dev/null
+          python -m benchmarks.run --suite quick --output /tmp/ci-quick > /dev/null

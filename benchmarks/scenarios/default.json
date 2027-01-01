@@ -1,0 +1,12 @@
+{
+  "protocol": "1.0",
+  "quick_seed": 17,
+  "full_seeds": 30,
+  "lengths": [1, 4, 16, 64],
+  "scenarios": {
+    "short": {"initial": 81000, "min_tokens": 500, "max_tokens": 2100, "limit": 4},
+    "long": {"initial": 75000, "min_tokens": 3200, "max_tokens": 8800, "limit": 64},
+    "resume": {"initial": 87000, "min_tokens": 800, "max_tokens": 3400, "limit": 64},
+    "media": {"initial": 70000, "min_tokens": 1000, "max_tokens": 10000, "limit": 64}
+  }
+}

@@ -101,7 +101,7 @@ class CodexAdapter:
             self.turn = 0
         if k == "event_msg" and z == "task_started":
             self.turn = self.ref("turn", p.get("turn_id"))
-        common = dict(
+        common: dict[str, Any] = dict(
             file=file,
             line=line,
             thread=self.thread,
@@ -110,7 +110,8 @@ class CodexAdapter:
         )
 
         def make(kind: str, **kw: Any) -> Event:
-            return Event(kind, **(common | kw))
+            fields: dict[str, Any] = {**common, **kw}
+            return Event(kind, **fields)
 
         if k == "session_meta":
             base = p.get("history_base") or {}

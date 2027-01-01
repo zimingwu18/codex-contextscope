@@ -133,10 +133,10 @@ D 只保留为可选参数。留出长工具链里，S 对 F 的中位差是 −
 
 | 对象与证据 | 机制 | 工程取舍与验证边界 |
 |---|---|---|
-| Codex [本地真实轨迹实测] [基于公开文档/源码分析] | 通过响应 ID 关联压缩调用与边界。[公开本地压缩路径](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) 构建并替换历史 | 快照、调用、标记分别记录。直接按相邻行取样可能把压缩自身当作普通请求。主分支不保证与本地版本一致 |
-| Claude Code [基于公开文档/源码分析] | [自动摘要与持久指令](https://code.claude.com/docs/en/how-claude-code-works)，可指定压缩重点。[成本指南](https://code.claude.com/docs/en/costs) 给出过滤长工具结果的方法 | 早期细节可能丢失，单次巨型工具输出还可能反复填满窗口。实际缓存代价与任务成功率待实测 |
-| Pi [基于公开文档/源码分析] | [压缩规范](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) 分开设置触发预留与近期保留预算，支持跨轮摘要 | 触发预算与保留预算可以独立调节，回放没有复刻模型摘要、分支或溢出恢复 |
-| ContextScope [离线模拟结果] | 用块级共同前缀、容量和证据取回评测反事实策略 | 不接管真实 Agent。无法重建真实服务端路由、缓存表、推理成本或模型答案 |
+| Codex（本地轨迹实测 + 公开源码） | 通过响应 ID 关联压缩调用与边界。[公开本地压缩路径](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) 构建并替换历史 | 快照、调用、标记分别记录。直接按相邻行取样可能把压缩自身当作普通请求。主分支不保证与本地版本一致 |
+| Claude Code（公开文档） | [自动摘要与持久指令](https://code.claude.com/docs/en/how-claude-code-works)，可指定压缩重点。[成本指南](https://code.claude.com/docs/en/costs) 给出过滤长工具结果的方法 | 早期细节可能丢失，单次巨型工具输出还可能反复填满窗口。实际缓存代价与任务成功率待实测 |
+| Pi（公开文档） | [压缩规范](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) 分开设置触发预留与近期保留预算，支持跨轮摘要 | 触发预算与保留预算可以独立调节，回放没有复刻模型摘要、分支或溢出恢复 |
+| ContextScope（离线模拟） | 用块级共同前缀、容量和证据取回评测反事实策略 | 不接管真实 Agent。无法重建真实服务端路由、缓存表、推理成本或模型答案 |
 
 **上游评估。** 建议向 Codex 提交跨线程完成事件的文档澄清请求。[已有 #47003](https://github.com/openai/codex/issues/47003) 关注累计用量与压缩计数，切入角度不同。[贡献指南](https://github.com/openai/codex/blob/main/docs/contributing.md) 鼓励通过 Issue 提供证据。现有证据能证明本项目曾误判，不能证明上游计费错误。
 

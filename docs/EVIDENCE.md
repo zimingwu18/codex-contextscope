@@ -2,7 +2,7 @@
 
 [English](EVIDENCE.md) · [简体中文](zh-CN/EVIDENCE.md)
 
-**[Observed on local Codex traces]** The figures below come from a read-only audit of local historical Codex rollouts used to finalize parsing and evaluation rules. They are not expected outputs of the synthetic benchmark fixture and do not represent all Codex users.
+The figures below come from a read-only audit of local historical Codex rollouts used to finalize parsing and evaluation rules. They are not expected outputs of the synthetic benchmark fixture and do not represent all Codex users.
 
 ## Why a Correction Was Necessary
 
@@ -59,12 +59,12 @@ Relative times reflect event timestamps only and cannot be interpreted as server
 
 ## Additional Local Evidence Shaping Design
 
-- **Cross-file overlap:** 2,377 of 10,514 primary usage responses also appeared in secondary `raw_response_completed` events with identical `input_tokens` and `cached_input_tokens`. The two streams cannot be summed naively.
-- **Multimodal tail:** Across 7,770 tool return lines, 712 containing images or audio totaled 754,610,443 B out of 781,329,509 B (**96.58%**), measuring complete serialized JSONL records rather than decoded media payloads.
-- **Idle gaps:** Across adjacent tasks, 162 pairs with `< 5 min` idle gap had median TTFT **3,314.5 ms** vs. **8,918.5 ms** for 46 pairs with `>= 30 min`. Because tasks, models, and runtime conditions were not randomized, these bins do not define a server cache TTL or predict latency changes under alternative policies.
+- 2,377 of 10,514 primary usage responses also appeared in secondary `raw_response_completed` events with identical `input_tokens` and `cached_input_tokens`, so the two streams cannot be summed naively.
+- Across 7,770 tool return lines, 712 containing images or audio totaled 754,610,443 B out of 781,329,509 B (**96.58%**), measuring complete serialized JSONL records rather than decoded media payloads.
+- Across adjacent tasks, 162 pairs with `< 5 min` idle gap had median TTFT **3,314.5 ms** vs. **8,918.5 ms** for 46 pairs with `>= 30 min`. Because tasks, models, and runtime conditions were not randomized, these bins do not define a server cache TTL or predict latency changes under alternative policies.
 
 ## Public Mechanism References
 
-**[Public docs / source analysis]** Codex's public [compact.rs](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) implements history compaction and replacement, and the [OpenAI Compaction Guide](https://developers.openai.com/api/docs/guides/compaction/) notes that APIs may return opaque compaction items. Public `main` and API docs do not guarantee identical behavior across local builds; our attribution relies strictly on local `response_id` joins without decoding any encrypted content.
+Codex's public [compact.rs](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) implements history compaction and replacement, and the [OpenAI Compaction Guide](https://developers.openai.com/api/docs/guides/compaction/) notes that APIs may return opaque compaction items. Public `main` and API docs do not guarantee identical behavior across local builds; our attribution relies strictly on local `response_id` joins without decoding any encrypted content.
 
 See [Architecture](ARCHITECTURE.md) and [Benchmark Protocol](BENCHMARK_DESIGN.md) for system design and evaluation rules.

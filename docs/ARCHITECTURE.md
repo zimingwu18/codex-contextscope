@@ -4,7 +4,7 @@
 
 ContextScope investigates one core question: given a sequence of tool outputs and downstream queries, when should a coding agent keep history, locally bound tool payloads, or trigger global compaction to minimize cumulative multi-request cost without dropping required evidence?
 
-The package exposes a Python CLI and library API. It uses real **OpenAI Codex** JSONL / Zstandard rollouts as its primary empirical substrate, while decoupling log ingestion from core analytics through `contextscope/adapters/` (`TraceAdapter` protocol + `Capabilities` declarations, shipping with `CodexAdapter` and `GenericJSONLAdapter`). All analysis runs strictly offline without proxying requests, writing client config, or calling model APIs. See [Benchmark Protocol](BENCHMARK_DESIGN.md) and [Evidence & Forensic Slice](EVIDENCE.md) for methodology details.
+The package exposes a Python CLI and library API. It uses real **OpenAI Codex** JSONL / Zstandard rollouts as its primary trace source, while keeping log parsing behind `contextscope/adapters/` (`TraceAdapter` protocol + `Capabilities` flags, shipping with `CodexAdapter` and `GenericJSONLAdapter`). All analysis runs offline without proxying requests, writing client config, or calling model APIs. See [Benchmark Protocol](BENCHMARK_DESIGN.md) and [Evidence & Forensic Slice](EVIDENCE.md) for methodology details.
 
 ## 1. Two Data Paths
 

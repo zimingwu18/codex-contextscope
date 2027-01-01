@@ -20,7 +20,7 @@ Filtering rollout filenames strictly before `2027-01-01` yielded **310 files** a
 
 Naively adding both streams overstates total input by **15.38%**. Primary and secondary views stay separate; neither sum is treated as provider billing.
 
-**Compaction windows.** Of 43 top-level `compacted` markers, 16 lacked a usable `compaction_response_id`, 9 failed strict neighbor matching, and 1 was a review compaction. The remaining **17 windows** span 7 threads and all track cleanly through R4. Each column reports an independent median:
+**Compaction windows.** Of 43 top-level `compacted` markers, 16 lacked a usable `compaction_response_id`, 9 failed strict neighbor matching, and 1 was a review compaction. The remaining **17 windows** span 7 threads and all track through R4. Each column reports an independent median:
 
 | Request | Input tokens | Uncached input tokens | Cached fraction |
 |---|---:|---:|---:|
@@ -45,7 +45,7 @@ Restricting to `(thread, model)` pairs present in both `< 5 min` (131 pairs) and
 
 **Tool payloads.** Across 7,770 tool returns (**781,329,509 B** total), 712 records containing images or audio (**9.16%**) account for **754,610,443 B** (**96.58%**). Record byte quantiles: P50 **1,228.5 B**, P95 **459,630 B**, P99 **2,436,859 B**, max **22,172,881 B**. Figures measure uncompressed JSONL lines including framing and cannot be converted directly into network bytes or visual tokens.
 
-**Local parser performance.** Measured on Windows, Python 3.11.7, `zstandard 0.19.0`. After 1 warm-up pass, five full sanitize + reconcile + analyze runs took `8.5995`, `10.1376`, `10.1575`, `10.1669`, and `10.0151` seconds with identical outputs—median **10.1376 s** (**81.79 MiB/s** on source disk bytes). A separate `tracemalloc` pass measured **77.88 MiB** peak Python allocation (excluding native extension buffers; OS file cache not flushed).
+**Local parser performance.** Measured on Windows, Python 3.11.7, `zstandard 0.19.0`. After 1 warm-up pass, five full sanitize + reconcile + analyze runs took `8.5995`, `10.1376`, `10.1575`, `10.1669`, and `10.0151` seconds with identical outputs, for a median of **10.1376 s** (**81.79 MiB/s** on source disk bytes). A separate `tracemalloc` pass measured **77.88 MiB** peak Python allocation (excluding native extension buffers; OS file cache not flushed).
 
 ## 2. Offline Simulation Results
 
@@ -129,10 +129,10 @@ D remains opt-in because its `+42.30%` regression on `resume` outweighs its `−
 
 | System & evidence | Mechanism | Engineering trade-offs & scope |
 |---|---|---|
-| Codex [local traces] [public docs/source] | Links compaction calls and boundaries by `response_id`; [compact.rs](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) rebuilds history | Snapshots, compaction calls, and ordinary calls must be separated; public `main` may differ from local builds |
-| Claude Code [public docs] | [Auto-compaction & CLAUDE.md](https://code.claude.com/docs/en/how-claude-code-works); [cost guide](https://code.claude.com/docs/en/costs) filters oversized tool outputs | Early details may be lost; large tool results can refill compacted windows; live cache cost unmeasured here |
-| Pi [public docs] | [Compaction spec](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) decouples reserve threshold from recent-retention budget | Reserve and retention tune independently; replay does not run Pi's model summary, branching, or overflow retries |
-| ContextScope [offline simulation] | Block-level common-prefix, capacity, and evidence-retrieval counterfactuals | Does not intercept live agents or model server routing, KV tables, or real code-task accuracy |
+| Codex (local traces + public source) | Links compaction calls and boundaries by `response_id`; [compact.rs](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) rebuilds history | Snapshots, compaction calls, and ordinary calls must be separated; public `main` may differ from local builds |
+| Claude Code (public docs) | [Auto-compaction & CLAUDE.md](https://code.claude.com/docs/en/how-claude-code-works); [cost guide](https://code.claude.com/docs/en/costs) filters oversized tool outputs | Early details may be lost; large tool results can refill compacted windows; live cache cost unmeasured here |
+| Pi (public docs) | [Compaction spec](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) decouples reserve threshold from recent-retention budget | Reserve and retention tune independently; replay does not run Pi's model summary, branching, or overflow retries |
+| ContextScope (offline simulation) | Block-level common-prefix, capacity, and evidence-retrieval counterfactuals | Does not intercept live agents or model server routing, KV tables, or real code-task accuracy |
 
 **Upstream feedback assessment.** Cross-file guardian `raw_response_completed` ownership warrants a concise documentation clarification issue on `openai/codex` (distinct from [#47003](https://github.com/openai/codex/issues/47003) on compaction totals). Per [Codex contributing guidelines](https://github.com/openai/codex/blob/main/docs/contributing.md), evidence belongs in an Issue rather than an unsolicited PR.
 

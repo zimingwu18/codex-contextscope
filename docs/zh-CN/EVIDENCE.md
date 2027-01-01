@@ -2,7 +2,7 @@
 
 [English](../EVIDENCE.md) · [简体中文](EVIDENCE.md)
 
-**[本地真实轨迹实测]** 下列数字来自同一批本机历史轨迹的只读复核，用于确定解析和评测规则。它们不是公开合成 Benchmark 的预期结果，也不代表所有 Codex 用户。
+下列数字来自同一批本机历史 Codex 轨迹的只读复核，用于确定解析和评测规则。它们不是公开合成 Benchmark 的预期结果，也不代表所有 Codex 用户。
 
 ## 为什么需要更正
 
@@ -65,6 +65,6 @@ R1 与 P 的输入中位数相比下降约 90.57%。未缓存输入的中位数�
 
 ## 公开机制参考
 
-[基于公开文档/源码分析] Codex 公开源码的 [compact.rs](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) 包含压缩历史构建与替换逻辑。[OpenAI 压缩文档](https://developers.openai.com/api/docs/guides/compaction/) 说明接口可以返回不透明的压缩项。公开主分支和 API 文档不能证明每条本地轨迹使用相同实现。上述归因依据本地响应 ID 连接，未解码任何加密内容。
+Codex 公开源码的 [compact.rs](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) 包含压缩历史构建与替换逻辑，[OpenAI 压缩文档](https://developers.openai.com/api/docs/guides/compaction/) 说明接口可以返回不透明的压缩项。公开主分支和 API 文档不能证明每条本地轨迹使用相同实现。上述归因依据本地响应 ID 连接，未解码任何加密内容。
 
 设计与实现入口见 [架构](ARCHITECTURE.md) 和 [评测协议](BENCHMARK_DESIGN.md)。

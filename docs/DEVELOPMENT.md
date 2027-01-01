@@ -49,7 +49,7 @@ contextscope analyze --projected --input <private>/sample.events.jsonl
 
 Group sampling reads the full batch of anonymous events and samples connected `(thread, parent)` families so branches stay intact. Default limits: **64 MiB** per line, **2 GiB** uncompressed per file, **2,000,000** events per batch (tunable via `--line-mib` and `--file-mib`).
 
-Publish only independently constructed synthetic fixtures. Never commit local projections or redirected private JSON reports—timing and length distributions can remain identifying. Run `python tools/check_release.py --staged` before every commit to scan the actual Git index against the privacy allowlist.
+Publish only independently constructed synthetic fixtures. Never commit local projections or redirected private JSON reports, because timing and length distributions can remain identifying. Run `python tools/check_release.py --staged` before every commit to scan the actual Git index against the privacy allowlist.
 
 ## 3. Offline Replay & Ablations
 

@@ -4,16 +4,16 @@
 
 **How many subsequent requests does it take for a context compaction to break even?**
 
-ContextScope is an offline prompt-cache auditing and multimodal context-budget evaluation framework built on real long-horizon **OpenAI Codex CLI / Desktop** rollouts (`token_usage_record`, `compacted`, `raw_response_completed`, `codex-auto-review`). Its ingestion layer is decoupled through a `TraceAdapter` interface (`CodexAdapter`, `GenericJSONLAdapter`) with explicit capability declarations so the core ledger, payload profiler, and policy replay engine extend cleanly to other coding agents.
+ContextScope is an offline tool for auditing prompt caching and multimodal tool budgets on real **OpenAI Codex CLI / Desktop** rollouts (`token_usage_record`, `compacted`, `raw_response_completed`, `codex-auto-review`). Log parsing lives behind a `TraceAdapter` interface (`CodexAdapter`, `GenericJSONLAdapter`) with explicit capability flags so the ledger, payload profiler, and policy simulator work with other coding agents too.
 
 [Technical Report](docs/TECHNICAL_REPORT.md) · [Experiments & Ablations](docs/EXPERIMENTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Development Guide](docs/DEVELOPMENT.md) · [Benchmark Protocol](docs/BENCHMARK_DESIGN.md)
 
 ## Real Codex Rollout Findings
 
-**[Observed on local Codex traces]** Across 310 local Codex rollout files (869 MB on disk, 1.11 GB uncompressed; 10,514 primary `token_usage_record` events and 2,629 secondary `raw_response_completed` events):
+Across 310 local Codex rollout files (869 MB on disk, 1.11 GB uncompressed; 10,514 primary `token_usage_record` events and 2,629 secondary `raw_response_completed` events):
 
-1. **Compaction shrinks total input by 90.57%, while uncached input jumps 8.96x.**
-   Linking `compacted.compaction_response_id` to `token_usage_record.response_id` separates the pre-compaction ordinary request (**P**), the compaction call itself (**M**), and the first post-compaction request (**R1**). Comparing R1 against M instead of P inflates the apparent jump to 33.2x. Across 17 strictly matched windows (7 threads):
+1. Compaction cuts median input tokens by **90.57%**, while median uncached input jumps **8.96x**.
+   Joining `compacted.compaction_response_id` to `token_usage_record.response_id` separates the pre-compaction ordinary request (**P**), the compaction call itself (**M**), and the first post-compaction request (**R1**). Comparing R1 against M instead of P inflates the apparent jump to 33.2x. Across 17 strictly matched windows (7 threads):
 
 | Request position | Median input tokens | Median uncached input tokens | Median cached fraction |
 |---|---:|---:|---:|
@@ -24,11 +24,11 @@ ContextScope is an offline prompt-cache auditing and multimodal context-budget e
 
 Uncached input increased in **16/17** windows (pairwise median ratio **8.99x**, pairwise median delta **+10,244**). One long-tail outlier dropped from 432,654 to 8,228 and flipped the unweighted sum (−245,840). See [Evidence & Forensic Slice](docs/EVIDENCE.md) for the sanitized per-line breakdown and filtering rules.
 
-2. **Cross-file guardian mirroring causes a 15.38% naive-sum bias.**
-   2,377 of 2,629 secondary `raw_response_completed` events mirrored a primary `token_usage_record` in another rollout file with identical usage and no explicit `thread_id`. Deduplicating by `response_id` yields 10,766 unique responses (1,523,402,295 union input tokens vs. 234,254,741 overlapping tokens). This is a local log-accounting pitfall, not evidence of a billing error.
+2. Cross-file guardian mirroring causes a **15.38%** overcount if both streams are summed naively.
+   2,377 of 2,629 secondary `raw_response_completed` events mirrored a primary `token_usage_record` in another rollout file with identical usage and no explicit `thread_id`. Deduplicating by `response_id` gives 10,766 unique responses (1,523,402,295 union input tokens vs. 234,254,741 overlapping tokens). This is a local log-parsing trap, not evidence of duplicate billing.
 
-3. **9.16% of tool outputs account for 96.58% of serialized bytes.**
-   Among 7,770 tool return records (781.3 MB total), 712 records containing images or audio account for 754.6 MB. The largest single tool output (22.17 MB) contains only 158 B of text and 6 `input_audio` objects (22.17 MB). Exact SHA-256 image-URL deduplication caps byte savings at 2.85% on the observed corpus; `CodexAdapter` and `PayloadProfiler` compute this ratio strictly in memory without exporting URLs or digests.
+3. **9.16%** of tool outputs account for **96.58%** of serialized bytes.
+   Among 7,770 tool return records (781.3 MB total), 712 records containing images or audio account for 754.6 MB. The largest single tool output (22.17 MB) contains only 158 B of text and 6 `input_audio` objects (22.17 MB). Exact SHA-256 image-URL deduplication removes at most 2.85% of image bytes on this corpus; `CodexAdapter` and `PayloadProfiler` compute this ratio in memory without exporting URLs or digests.
 
 ## 30-Second Quickstart
 
@@ -46,7 +46,7 @@ python -m benchmarks.run --suite quick --details --output results/demo
 
 ## Controlled Policy Comparison (Offline Replay)
 
-**[Offline simulation]** Real traces cannot show the counterfactual cost of *not* compacting at the same turn. ContextScope replays identical tool streams under five policies: keep-all (**K**), fixed 80% threshold (**F**), Pi-style reserve/keep-recent (**P**), byte-clip (**B**), and 4-step cost-lookahead + on-demand reference fetch (**S**).
+Real traces cannot show the counterfactual cost of *not* compacting at the same turn. In offline simulation, ContextScope replays identical synthetic tool streams under five policies: keep-all (**K**), fixed 80% threshold (**F**), Pi-style reserve/keep-recent (**P**), byte-clip (**B**), and 4-step lookahead + on-demand reference fetch (**S**).
 
 Table below shows 16-step workloads across 30 seeds, computing `(S − F) / F` per seed and taking the median only over pairs where both policies finish with 100% required evidence intact (negative = S cheaper):
 
@@ -56,10 +56,10 @@ Table below shows 16-step workloads across 30 seeds, computing `(S − F) / F` p
 | Media-heavy | 26/30 | −44.55% | −22.08% | **−8.49%** | −10.38% to −5.01% |
 | Long toolchain | 24/30 | 0.00% | +14.86% | **+7.52%** | −9.96% to +9.41% |
 
-**Scope & failure modes:**
-* **End-of-horizon over-compaction:** On seed 17 of `long`, S cuts total input by 7.71% yet raises normalized cost by 12.03% because it triggers a final summary at step 16 right before termination. Delaying the lookahead fallback (`forecast_at_capacity=True`) saves 6.66% on held-out `long` seeds (30–59) but increases `interrupted` cost by 42.30%, so it remains an opt-in ablation.
-* **Long-horizon evidence cap:** At 64 steps, neither F nor S preserves 100% evidence across any seed under the default 8-atom summary budget, so cost deltas are intentionally withheld.
-* **No online claims:** Bytes, tokens, cache survival, and cost weights are explicit simulation parameters; evidence recall is a proxy, not live billing or coding task pass rate.
+Known failure modes and limits:
+* On seed 17 of `long`, S cuts total input by 7.71% yet raises normalized cost by 12.03% because it compacts one last time at step 16 right before termination. Delaying the lookahead fallback (`forecast_at_capacity=True`) saves 6.66% on held-out `long` seeds (30–59) but increases `interrupted` cost by 42.30%, so it remains an opt-in ablation.
+* At 64 steps, neither F nor S preserves 100% evidence across any seed under the default 8-atom summary cap, so cost deltas are withheld.
+* Bytes, tokens, cache survival, and cost weights are simulation parameters; evidence recall is a retrievability proxy, not live billing or coding task pass rate.
 
 ## Architecture
 
@@ -74,9 +74,9 @@ flowchart LR
     H --> I["Paired Cost, Break-Even & Ablation Reports"]
 ```
 
-* **Adapter decoupling ([contextscope/adapters/](contextscope/adapters/))**: `TraceAdapter` separates agent log discovery and field projection from core analytics. Adding a new agent requires implementing `discover`, `reset_file`, `project`, and declaring `Capabilities` plus contract tests ([tests/test_adapters.py](tests/test_adapters.py)).
-* **Fail-closed privacy ([contextscope/privacy.py](contextscope/privacy.py), [contextscope/local.py](contextscope/local.py))**: Streaming Zstandard frame verification, line/file byte caps, symlink/reparse-point rejection, and closed integer-only event schemas. Raw text, paths, URLs, and IDs never leave the projection boundary.
-* **Core accounting & simulation ([contextscope/ledger.py](contextscope/ledger.py), [contextscope/observe.py](contextscope/observe.py), [contextscope/sim.py](contextscope/sim.py))**: Separates primary vs. secondary streams, isolates conflicting response records, and accounts separately for ordinary inference, summary generation, and evidence retrieval.
+* [contextscope/adapters/](contextscope/adapters/) defines `TraceAdapter` and `Capabilities`, keeping log discovery and field mapping out of core analytics. Adding another agent means implementing `discover`, `reset_file`, `project`, and contract tests ([tests/test_adapters.py](tests/test_adapters.py)).
+* [contextscope/privacy.py](contextscope/privacy.py) and [contextscope/local.py](contextscope/local.py) enforce streaming Zstandard frame checks, line/file byte caps, symlink/reparse-point rejection, and closed integer-only event schemas so raw text, paths, URLs, and IDs stay local.
+* [contextscope/ledger.py](contextscope/ledger.py), [contextscope/observe.py](contextscope/observe.py), and [contextscope/sim.py](contextscope/sim.py) separate primary vs. secondary streams, isolate conflicting responses, and bill ordinary inference, summaries, and retrievals independently.
 
 ## Reproducing Full Benchmarks & Checks
 

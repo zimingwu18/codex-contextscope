@@ -22,7 +22,7 @@ Describes observed behavior only; never subtracts observed metrics directly agai
 - Report P, M, R1 separately alongside `U(R1) − U(P)` median, sum, direction counts, and thread-equal medians. Count M once.
 - Negative control: adjacent non-compacted ordinary calls in the same file, thread, turn, and model within ±10% of P's input tokens (sampled without replacement). Report matched coverage.
 
-**O2 Idle stratification.** Measure elapsed milliseconds from previous task completion to next task start within the same file, thread, and model with no intervening compaction, abort, or barrier. Link next task's first ordinary usage and task-level TTFT across `< 5 min`, `5 to < 30 min`, and `>= 30 min` bins, plus the matched `(thread, model)` subset and 100k prior-input bands. Descriptive only—never used to infer server TTL.
+**O2 Idle stratification.** Measure elapsed milliseconds from previous task completion to next task start within the same file, thread, and model with no intervening compaction, abort, or barrier. Link next task's first ordinary usage and task-level TTFT across `< 5 min`, `5 to < 30 min`, and `>= 30 min` bins, plus the matched `(thread, model)` subset and 100k prior-input bands. These bins are descriptive only and are never used to infer server TTL.
 
 **O3 Tool payloads.** Measure uncompressed full JSONL lines including line endings. Report P50/P95/P99, max, multimodal row/byte fractions, per-thread breakdown, separated text/image/audio UTF-8 byte totals, and in-memory exact SHA-256 image-URL deduplication ceiling. Never convert JSONL bytes into network bandwidth or visual tokens.
 
@@ -38,7 +38,7 @@ Describes observed behavior only; never subtracts observed metrics directly agai
 | **B** · Byte-clip | Apply F plus fixed per-tool byte clipping (preserving call metadata) | Information-loss control |
 | **S** · ContextScope | Within capacity and dependency constraints, evaluate `keep`, `ref`, `compact`, and `ref+compact` over a 4-step lookahead | Tests joint cache, payload, and retrieval trade-offs |
 
-**[Public docs / source analysis]** [Pi compaction docs](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) specify reserve and keep-recent budgets. Policy **P** reproduces only the trigger and split rule without running Pi's model summarizer, retries, or branching.
+From public docs, [Pi's compaction spec](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) specifies reserve and keep-recent budgets. Policy **P** reproduces only the trigger and split rule without running Pi's model summarizer, retries, or branching.
 
 **Unified action semantics.** Decisions occur after a tool output arrives and before the next ordinary request. Available capacity `Q = W − reserve`. All post-action contexts must satisfy `length <= Q`, and summary calls must fit within `W`. Recent blocks accumulate newest-first on indivisible dependency boundaries; pinned system prefixes and incomplete call/result pairs are never dropped.
 
@@ -64,9 +64,9 @@ G(n) = C(K, n) - C(M, n)
 
 Branches **K** and **M** share the same pre-warmed prefix; **M** compacts once at step 1 and appends thereafter. First break-even is the earliest `n` with `G(n) >= 0`; persistent break-even holds from `n` through the end of the common feasible window. Unreached windows are right-censored; overflow stops comparison and never fills zero/infinite cost.
 
-- **Primary metric:** per-seed `(S − F) / F` computed strictly on pairs where both policies complete with 100% required facts preserved, reported alongside full-sample feasibility, evidence completeness, and eligible pair coverage.
-- **Evidence recall:** post-retrieval satisfied facts divided by total required facts, reported alongside first-pass recall, all-facts query success rate, and extra fetch count. Proxy for retrievability only—not real coding-task pass rate.
-- **Secondary metrics:** cumulative uncached tokens `U`, `ΣH/ΣI`, prefix bound `ΣL/ΣI`, payload bytes, peak context, summary count, recovery curves, and break-even distributions. Simulation does not fabricate server TTFT.
+- Primary metric: per-seed `(S − F) / F` computed strictly on pairs where both policies complete with 100% required facts preserved, reported alongside full-sample feasibility, evidence completeness, and eligible pair coverage.
+- Evidence recall: post-retrieval satisfied facts divided by total required facts, reported alongside first-pass recall, all-facts query success rate, and extra fetch count. This is a retrievability proxy only, not real coding-task pass rate.
+- Secondary metrics: cumulative uncached tokens `U`, `ΣH/ΣI`, prefix bound `ΣL/ΣI`, payload bytes, peak context, summary count, recovery curves, and break-even distributions. Simulation does not fabricate server TTFT.
 
 ## 6. Experiment Matrix & Ablations
 

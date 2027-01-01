@@ -171,6 +171,6 @@ python -m benchmarks.run --suite quick --details --output results/trace-demo
 
 ## 5. What I'd Watch Out for Next Time
 
-- **Join on response IDs before computing any ratio.** Without `response_id` attribution, it is way too easy to treat a compaction call as an ordinary turn (turning 8.96x into 33.2x) or double-count mirrored observer events (+15.38%).
-- **Budget for the last turn.** Any lookahead policy that doesn't know when a session will end can easily waste an entire summary right before exit, and tweaks that fix steady-state chains can hurt post-idle resumes badly.
-- **Don't report cost without a recall floor.** Synthetic fact recall caught the 64-step summary bottleneck and the 0%-recall byte-clipping trap, though it is still only a proxy. The real next step would be replaying compaction boundaries on actual repo tasks graded by unit tests before trusting any policy online.
+- Join on `response_id` before computing any ratio. Without it, it is easy to treat a compaction call as an ordinary turn (turning 8.96x into 33.2x) or double-count mirrored observer events (+15.38%).
+- Account for the last turn. Any lookahead policy that does not know when a session will end can waste an entire summary right before exit, and tweaks that fix steady-state chains can hurt post-idle resumes badly.
+- Keep a recall floor next to every cost number. Synthetic fact recall caught the 64-step summary bottleneck and the 0%-recall byte-clipping trap, though it is still only a proxy. The next step is replaying compaction boundaries on real repo tasks graded by unit tests before trusting any policy online.

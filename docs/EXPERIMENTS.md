@@ -1,146 +1,144 @@
-# ContextScope 实验记录
+# ContextScope Experiment Records
 
-本轮检验三个问题。单次压缩何时回本，工具预算会不会丢掉证据，以及预测未来四次请求是否值得。真实轨迹回答观测问题，模拟回答反事实问题。两类数字不合并。
+[English](EXPERIMENTS.md) · [简体中文](zh-CN/EXPERIMENTS.md)
 
-## 一、本地真实轨迹实测
+This document records empirical findings across three questions: when does a single compaction break even, when do payload budgets drop required evidence, and when does a 4-step cost lookahead help or hurt? Observed traces answer observational questions; offline simulations answer counterfactuals. The two evidence types are never merged.
 
-按文件名排除 2027 年 1 月 1 日及以后创建的轨迹。310 个文件包含 223 个线程，磁盘 869,444,238 B，解压后 1,105,946,284 B。原文只读，保留在本机的统计输出移除了逐线程载荷数组。
+## 1. Local Codex Trace Observations
 
-**先修正记账。** 初版把没有显式线程 ID 的补充事件归给所在文件的线程，导致 2,377 个响应全部被判冲突。独立检查原始字段后确认，这 2,377 组均跨文件，补充事件均带 guardian 元数据、未写显式线程 ID，整份 usage 均相等。其中 2,372 条主记录的模型标记为自动审查，其余 5 条并非该标记。现在将缺少来源的补充事件保留为未知来源，仍然隔离显式 ID 或用量冲突。另有一次审查调用同时是压缩调用，单独分组且只计一次。
+Filtering rollout filenames strictly before `2027-01-01` yielded **310 files** across **223 threads** (**869,444,238 B** on disk, **1,105,946,284 B** uncompressed). Raw traces remained read-only and never left the local machine.
 
-| 来源 | 响应数 | 输入 Token |
+**Ledger reconciliation fix.** Our initial parser assigned secondary events lacking an explicit `thread_id` to their enclosing rollout file's thread, flagging 2,377 false conflicts. Raw field inspection confirmed all 2,377 were cross-file guardian `raw_response_completed` events with identical `usage` payloads (2,372 matched `codex-auto-review` primary records; 5 matched non-review records). Keeping unknown secondary origins unset (`0`) eliminates false conflicts while still isolating explicit ID or usage mismatches. One review call also triggered compaction and is counted once in `review_compact`.
+
+| Source | Responses | Input tokens |
 |---|---:|---:|
-| 主用量记录 | 10,514 | 1,506,902,754 |
-| 补充完成事件 | 2,629 | 250,754,282 |
-| 重叠部分 | 2,377 | 234,254,741 |
-| 仅补充来源 | 252 | 16,499,541 |
-| 两路并集 | 10,766 | 1,523,402,295 |
+| Primary `token_usage_record` | 10,514 | 1,506,902,754 |
+| Secondary `raw_response_completed` | 2,629 | 250,754,282 |
+| Exact overlap by `response_id` | 2,377 | 234,254,741 |
+| Secondary-only (unmatched) | 252 | 16,499,541 |
+| Deduplicated union | 10,766 | 1,523,402,295 |
 
-直接相加会比按响应 ID 合并高 15.38%。这是离线统计偏差。主账本继续与补充视图分列，未用两路之和估算账单。
+Naively adding both streams overstates total input by **15.38%**. Primary and secondary views stay separate; neither sum is treated as provider billing.
 
-**压缩窗口。** 43 个顶层标记中，16 个没有可用压缩响应 ID，9 个邻接请求不能按严格规则匹配，1 个属于自动审查压缩。剩余 17 组覆盖 7 个线程，均跟踪到 R4。每列独立取中位数。
+**Compaction windows.** Of 43 top-level `compacted` markers, 16 lacked a usable `compaction_response_id`, 9 failed strict neighbor matching, and 1 was a review compaction. The remaining **17 windows** span 7 threads and all track cleanly through R4. Each column reports an independent median:
 
-| 请求 | 输入 Token | 未缓存输入 Token | 缓存输入占比 |
+| Request | Input tokens | Uncached input tokens | Cached fraction |
 |---|---:|---:|---:|
-| P 普通候选 | 244,729 | 1,287 | 99.59% |
-| M 压缩调用 | 245,507 | 347 | 99.90% |
+| P (pre-compaction ordinary) | 244,729 | 1,287 | 99.59% |
+| M (compaction call) | 245,507 | 347 | 99.90% |
 | R1 | 23,078 | 11,535 | 50.78% |
 | R2 | 24,060 | 3,010 | 87.41% |
 | R3 | 26,211 | 1,672 | 94.92% |
 | R4 | 29,439 | 1,150 | 95.66% |
 
-R1 与 P 的未缓存输入中位数之比为 8.96。配对差中位数 +10,244，16 增 1 减。按线程先聚合再求中位数为 +9,326。逐一移除任一线程后，配对差中位数在 +9,326 到 +10,696 之间。一个从 432,654 降至 8,228 的反例使配对差总和变成 −245,840。负对照在同轮内按前置输入相差不超过 10% 选取未压缩的相邻请求，匹配 15/17，差值中位数 −260。样本小且未随机化，无法估计压缩的因果成本。原始数值切片见[取证复核](EVIDENCE.md)。
+Ratio of R1 to P median uncached input: **8.96x**. Pairwise median delta: **+10,244** (16 increases, 1 decrease). Thread-equal median delta: **+9,326**; leave-one-thread-out range: **+9,326 to +10,696**. A single outlier dropping from 432,654 to 8,228 flips the unweighted sum to **−245,840**. Negative control (uncompacted adjacent same-turn/same-model pairs within ±10% prior input) matched 15/17 windows with median delta **−260**. See [Evidence & Forensic Slice](EVIDENCE.md) for the sanitized slice.
 
-**相邻任务。** 计时取上轮完成到下轮开始。TTFT 属于下一任务。表中数值均为中位数。
+**Idle gap stratification.** Elapsed time runs from previous task completion to next task start; TTFT belongs to the next task. All figures are medians:
 
-| 空闲间隔 | 配对数 | 输入 Token | 未缓存输入 | 缓存输入占比 | TTFT 毫秒 |
+| Idle gap | Pairs | Input tokens | Uncached input | Cached fraction | TTFT (ms) |
 |---|---:|---:|---:|---:|---:|
-| 不足 5 分钟 | 162 | 190,775.5 | 446.5 | 99.72% | 3,314.5 |
-| 5 至不足 30 分钟 | 57 | 157,450 | 620 | 99.56% | 3,790 |
-| 至少 30 分钟 | 46 | 185,327 | 118,331 | 9.60% | 8,918.5 |
+| `< 5 min` | 162 | 190,775.5 | 446.5 | 99.72% | 3,314.5 |
+| `5 to < 30 min` | 57 | 157,450 | 620 | 99.56% | 3,790 |
+| `>= 30 min` | 46 | 185,327 | 118,331 | 9.60% | 8,918.5 |
 
-仅保留同时出现长短间隔的线程与模型组合，短组 131 对、长组 43 对，TTFT 中位数分别为 3,301 和 9,067 毫秒。分箱不能证明服务端的淘汰阈值，也无法排除路由、网络和任务差异。
+Restricting to `(thread, model)` pairs present in both `< 5 min` (131 pairs) and `>= 30 min` (43 pairs) yields median TTFTs of **3,301 ms** and **9,067 ms**. These bins do not establish a fixed server TTL or isolate routing, load, and network differences.
 
-**工具载荷。** 7,770 条返回合计 781,329,509 B。712 条含图或音频的记录占 9.16%，合计 754,610,443 B，占 96.58%。记录字节 P50 为 1,228.5，P95 为 459,630，P99 为 2,436,859，最大 22,172,881。P50 按协议采用偶数中间两值平均。统计含行尾和包装字段，不能换算成线上流量或视觉 Token。
+**Tool payloads.** Across 7,770 tool returns (**781,329,509 B** total), 712 records containing images or audio (**9.16%**) account for **754,610,443 B** (**96.58%**). Record byte quantiles: P50 **1,228.5 B**, P95 **459,630 B**, P99 **2,436,859 B**, max **22,172,881 B**. Figures measure uncompressed JSONL lines including framing and cannot be converted directly into network bytes or visual tokens.
 
-**本机解析性能。** Windows、Python 3.11.7、zstandard 0.19.0。一次预热后，五次读取、脱敏、归因及聚合耗时依次为 8.5995、10.1376、10.1575、10.1669、10.0151 秒。五次输出与预热一致。中位数 10.1376 秒，按磁盘字节计 81.79 MiB/s。额外一轮 tracemalloc 统计 Python 分配峰值 77.88 MiB，不含全部原生内存。没有清空系统文件缓存。
+**Local parser performance.** Measured on Windows, Python 3.11.7, `zstandard 0.19.0`. After 1 warm-up pass, five full sanitize + reconcile + analyze runs took `8.5995`, `10.1376`, `10.1575`, `10.1669`, and `10.0151` seconds with identical outputs—median **10.1376 s** (**81.79 MiB/s** on source disk bytes). A separate `tracemalloc` pass measured **77.88 MiB** peak Python allocation (excluding native extension buffers; OS file cache not flushed).
 
-## 二、离线模拟结果
+## 2. Offline Simulation Results
 
-[协议](BENCHMARK_DESIGN.md) 定义了固定阈值 F、保留历史 K、Pi 风格 P、字节截断 B 和联合策略 S。默认摘要与主调用分开缓存。15 组配置 × 14 种场景长度 × 30 个种子，共 6,300 例。每例都跑五种策略，另跑一次立即压缩分支。两轮执行的 6,300 例结果和 210 组统计逐项相同。场景重复使用种子，不能将这 6,300 例当作独立用户。
+The [Benchmark Protocol](BENCHMARK_DESIGN.md) evaluates keep-all (**K**), fixed 80% threshold (**F**), Pi-style (**P**), byte-clip (**B**), and 4-step lookahead + reference fetch (**S**). Full matrix: 15 configs × 14 scenario/length combinations × 30 seeds (**6,300 runs**, plus an immediate-compaction branch **M**). Two independent full runs produced identical outputs across all 6,300 cases and 210 summary groups.
 
-**主指标**为各个种子先算 (S − F) / F，再取中位数。负值代表 S 省成本。只有双方都完成且每项必要证据可得才纳入配对。括号内为 2,000 次按种子重采样的 95% 区间，区间只反映生成器内的随机性。归一化价格、缓存粒度和失效规则都是模拟参数。
+**Primary metric:** median of per-seed `(S − F) / F` over eligible pairs where both policies complete with 100% required evidence intact (negative = S cheaper; 95% bootstrap CI over 2,000 seed resamples):
 
-| 场景 | 请求数 | 等质量配对 | 累计成本变化 | 95% 区间 |
+| Scenario | Steps | Eligible pairs | Cost delta | 95% CI |
 |---|---:|---:|---:|---:|
-| 短任务 | 1 | 30/30 | 0.00% | 0.00% 至 0.00% |
-| 短任务 | 4 | 30/30 | +227.28% | 0.00% 至 +247.01% |
-| 长工具链 | 1 | 30/30 | +617.75% | +597.87% 至 +681.25% |
-| 长工具链 | 4 | 30/30 | −13.16% | −14.42% 至 −12.48% |
-| 长工具链 | 16 | 24/30 | +7.52% | −9.96% 至 +9.41% |
-| 中断恢复 | 1 | 30/30 | +34.92% | +31.73% 至 +35.32% |
-| 中断恢复 | 4 | 30/30 | −38.91% | −39.59% 至 −37.05% |
-| 中断恢复 | 16 | 30/30 | −17.79% | −19.89% 至 −16.14% |
-| 媒体密集 | 1 | 30/30 | +73.36% | +67.65% 至 +533.46% |
-| 媒体密集 | 4 | 30/30 | −12.08% | −16.38% 至 −2.26% |
-| 媒体密集 | 16 | 26/30 | −8.49% | −10.38% 至 −5.01% |
-| 长工具链、恢复、媒体 | 各 64 | 各 0/30 | 不可比较 | 无 |
+| Short | 1 | 30/30 | 0.00% | 0.00% to 0.00% |
+| Short | 4 | 30/30 | +227.28% | 0.00% to +247.01% |
+| Long toolchain | 1 | 30/30 | +617.75% | +597.87% to +681.25% |
+| Long toolchain | 4 | 30/30 | −13.16% | −14.42% to −12.48% |
+| Long toolchain | 16 | 24/30 | +7.52% | −9.96% to +9.41% |
+| Interrupted resume | 1 | 30/30 | +34.92% | +31.73% to +35.32% |
+| Interrupted resume | 4 | 30/30 | −38.91% | −39.59% to −37.05% |
+| Interrupted resume | 16 | 30/30 | −17.79% | −19.89% to −16.14% |
+| Media-heavy | 1 | 30/30 | +73.36% | +67.65% to +533.46% |
+| Media-heavy | 4 | 30/30 | −12.08% | −16.38% to −2.26% |
+| Media-heavy | 16 | 26/30 | −8.49% | −10.38% to −5.01% |
+| Long / Resume / Media | 64 each | 0/30 each | n/a | — |
 
-**64 步的失败。** F 和 S 在这三个场景均能完成 30/30，但两者都没有一次保全全部证据。按长工具链、恢复、媒体顺序，F 的召回率中位数分别为 85.94%、93.75%、68.75%，S 为 84.38%、92.19%、73.44%。合成摘要最多容纳 8 个事实或引用，长距离回查会遇到已丢弃的信息。没有将缺失证据的样本计为等质量节省。
+**64-step failure.** F and S finish 30/30 runs across all three scenarios, yet 0/30 preserve full evidence (median recall for F: 85.94%, 93.75%, 68.75%; for S: 84.38%, 92.19%, 73.44%) because default summaries retain at most 8 fact/reference atoms.
 
-### 16 步分项对照
+### 16-step per-policy breakdown
 
-策略各自的中位数包含所有跑完的种子，不能用两行的中位数相除代替主指标。K 在三类场景均为 0/30 跑完，中位完成步数为 6、11、7。其余四种策略都跑完了 30/30。非媒体场景 B 与 F 相同。
+Each row reports medians across all completed seeds for that policy (do not divide row medians to approximate paired metrics). **K** completes 0/30 seeds (median steps completed: 6, 11, 7). All other policies complete 30/30. On non-media workloads, B equals F.
 
-| 场景 | 策略 | 完整证据 | 归一化成本 | 未缓存输入 | 缓存输入占比 | 摘要次数 | 工具载荷 B |
+| Scenario | Policy | Complete evidence | Normalized cost | Uncached input | Cached fraction | Summaries | Payload (B) |
 |---|---|---:|---:|---:|---:|---:|---:|
-| 长工具链 | F / B | 25/30 | 412,243.7 | 322,670 | 70.84% | 2 | 336,803.5 |
-| 长工具链 | P | 30/30 | 351,375.1 | 238,787 | 81.24% | 1 | 336,803.5 |
-| 长工具链 | S | 27/30 | 447,635.9 | 374,074.5 | 62.27% | 3 | 336,803.5 |
-| 中断恢复 | F / B | 30/30 | 381,364.4 | 316,915.5 | 63.27% | 1 | 336,803.5 |
-| 中断恢复 | P | 30/30 | 501,704.6 | 395,452.5 | 70.37% | 1 | 336,803.5 |
-| 中断恢复 | S | 30/30 | 324,453.1 | 258,450 | 69.54% | 1 | 336,803.5 |
-| 媒体密集 | F | 27/30 | 412,901.5 | 317,449.5 | 72.97% | 2 | 53,055,543.5 |
-| 媒体密集 | P | 30/30 | 342,048.0 | 232,597 | 81.54% | 1 | 53,055,543.5 |
-| 媒体密集 | B | 0/30 | 143,694.1 | 15,522.5 | 98.75% | 0 | 4,194,304 |
-| 媒体密集 | S | 28/30 | 360,062.5 | 244,263 | 83.72% | 2 | 29,368,379 |
+| Long | F / B | 25/30 | 412,243.7 | 322,670 | 70.84% | 2 | 336,803.5 |
+| Long | P | 30/30 | 351,375.1 | 238,787 | 81.24% | 1 | 336,803.5 |
+| Long | S | 27/30 | 447,635.9 | 374,074.5 | 62.27% | 3 | 336,803.5 |
+| Resume | F / B | 30/30 | 381,364.4 | 316,915.5 | 63.27% | 1 | 336,803.5 |
+| Resume | P | 30/30 | 501,704.6 | 395,452.5 | 70.37% | 1 | 336,803.5 |
+| Resume | S | 30/30 | 324,453.1 | 258,450 | 69.54% | 1 | 336,803.5 |
+| Media | F | 27/30 | 412,901.5 | 317,449.5 | 72.97% | 2 | 53,055,543.5 |
+| Media | P | 30/30 | 342,048.0 | 232,597 | 81.54% | 1 | 53,055,543.5 |
+| Media | B | 0/30 | 143,694.1 | 15,522.5 | 98.75% | 0 | 4,194,304 |
+| Media | S | 28/30 | 360,062.5 | 244,263 | 83.72% | 2 | 29,368,379 |
 
-S 与 P 的等质量配对成本中位差依次为 +21.89%（27 对）、−38.98%（30 对）、−5.20%（28 对）。最后一组区间跨零。P 仅模拟公开阈值及近期保留原则，不代表 Pi 实际耗时或价格。
+Paired median cost deltas for S vs. P: **+21.89%** (27 pairs), **−38.98%** (30 pairs), and **−5.20%** (28 pairs, CI crosses zero). On `media`, S vs. F across 26 eligible pairs cuts payload bytes by **−44.55%** and uncached input by **−22.08%**, raising final median recall from **43.75%** (first-pass) to **100%** via a median of 9 retrievals.
 
-媒体场景中 S 相对 F 的 26 个有效配对，工具载荷中位变化 −44.55%，未缓存输入 −22.08%。S 的首次可见召回率中位数只有 43.75%，额外取回 9 次后最终召回率中位数为 100%。B 的召回率为零与生成器把证据放在尾部且媒体块均超过预算直接相关。不能据此断言真实截图截断必然丢失全部语义。
+### Ablations and break-even
 
-### 消融与回本
+Single-factor ablations on S across seeds where F, S, and the ablated branch all preserve 100% evidence (positive = ablated S is more expensive):
 
-以下比较只改变 S 的一处设置，使用 F、S 及消融分支三者都保全证据的共同种子。正值表示消融后比 S 更贵。
-
-| 消融 | 长工具链 | 中断恢复 | 媒体密集 |
+| Ablation | Long | Resume | Media |
 |---|---:|---:|---:|
-| 决策忽略缓存折扣 | +41.97%（24） | +33.95%（30） | +32.27%（16） |
-| 决策忽略当前空闲间隔 | 0.00%（24） | 0.00%（30） | 0.00%（26） |
-| 预测窗口缩至 1 步 | −18.94%（24） | +63.88%（30） | −2.84%（5） |
-| 关闭局部预算 | 0.00%（24） | 0.00%（30） | +18.01%（23） |
-| 禁止取回 | 0.00%（24） | 0.00%（30） | 无有效配对 |
+| Ignore cache discount (`value_cache=False`) | +41.97% (24) | +33.95% (30) | +32.27% (16) |
+| Ignore idle gap (`ignore_gap=True`) | 0.00% (24) | 0.00% (30) | 0.00% (26) |
+| 1-step horizon (`horizon=1`) | −18.94% (24) | +63.88% (30) | −2.84% (5) |
+| Disable local budget (`local=False`) | 0.00% (24) | 0.00% (30) | +18.01% (23) |
+| Disable fetch (`fetch=False`) | 0.00% (24) | 0.00% (30) | 0 eligible |
 
-中断恢复场景的 S 相对 F 在缓存始终保留时为 −4.81%，默认失效模拟下为 −17.79%，共享摘要缓存域时变为 +0.86%。**环境的缓存规则影响结果，但现有消融没有证明决策显式利用空闲间隔能额外获益。** 媒体场景关闭局部预算的区间为 −1.40% 到 +24.94%，需保留不确定性。
+On `resume`, S vs. F shifts from **−4.81%** (cache always alive) to **−17.79%** (default TTL) and **+0.86%** (shared summary cache domain). **Cache environment assumptions strongly shape results, while current ablations show no evidence that explicit idle-gap branching adds extra savings.**
 
-仅在起点压缩一次与始终保留的分叉实验中，长工具链和媒体均有 30/30 在共同可行区间结束前未回本。恢复场景 30/30 回本，其中 19 个在第 5 步首次且持续回本。将缓存读取权重从 0.1 改成 0.5，三组均 30/30 回本。未回本的窗口右删失，无法推断更长窗口的方向。
+In K vs. immediate-compaction M break-even forks at `r = 0.1`, 0/30 seeds reach break-even on `long` and `media` before capacity overflow (right-censored), while 30/30 reach break-even on `resume` (19/30 persistently at step 5). Setting `r = 0.5` makes 30/30 break even in all three scenarios.
 
-## 三、排障与二次调优
+## 3. Debugging and Holdout Tuning
 
-种子 17 的长工具链中，S 的总输入比 F 少 7.71%，成本却多 12.03%。分解后发现额外的摘要成本超过了普通请求的节省。
+On seed 17 of `long`, S reduced total input by 7.71% yet raised total cost by 12.03%:
 
-| 策略 | 压缩发生步 | 输入 Token | 普通请求成本 | 摘要成本 | 总成本 |
+| Policy | Compaction steps | Input tokens | Ordinary cost | Summary cost | Total cost |
 |---|---|---:|---:|---:|---:|
-| F | 3、13 | 1,086,471 | 224,756.2 | 187,871.6 | 412,627.8 |
-| S | 1、9、16 | 1,002,758 | 223,916.8 | 238,361.2 | 462,278.0 |
-| D | 4、15 | 1,193,526 | 232,184.2 | 202,826.6 | 435,010.8 |
+| F | 3, 13 | 1,086,471 | 224,756.2 | 187,871.6 | 412,627.8 |
+| S | 1, 9, 16 | 1,002,758 | 223,916.8 | 238,361.2 | 462,278.0 |
+| D | 4, 15 | 1,193,526 | 232,184.2 | 202,826.6 | 435,010.8 |
 
-S 对每个候选动作估算随后几步的固定阈值兜底。只要预测长度跨过可用容量的 80%，保留分支就可能被预收一次尚未必需的摘要费用。决策没有未来停止信号，第 16 步也可能提前压缩。D 只把预测内部的兜底改成达到可用容量上限才触发，保留四步预测、相同实际容量和价格。种子 17 少付一次摘要，仍比 F 贵 5.42%。
+Variant **D** (`forecast_at_capacity=True`) moves only the lookahead's internal fallback trigger from 80% to full capacity. Comparing D vs. S on original seeds `0–29` and unseen holdout seeds `30–59` (intersection where F, S, D all keep 100% evidence):
 
-在原始种子 0–29 与独立留出种子 30–59 上比较 D 对 S 的逐对相对成本。只取 F、S、D 全部保全证据的交集。
-
-| 16 步场景 | 原始种子 D 对 S | 留出种子 D 对 S | 留出 95% 区间 | 留出完整证据 F / S / D |
+| 16-step scenario | Original D vs. S | Holdout D vs. S | Holdout 95% CI | Holdout complete F / S / D |
 |---|---:|---:|---:|---:|
-| 长工具链 | −6.40%（24） | −6.66%（26） | −11.56% 至 −4.14% | 28 / 27 / 27 |
-| 中断恢复 | +43.27%（30） | +42.30%（30） | +35.25% 至 +46.34% | 30 / 30 / 30 |
-| 媒体密集 | −5.10%（25） | +11.23%（19） | −2.12% 至 +19.81% | 23 / 25 / 29 |
+| Long | −6.40% (24) | **−6.66%** (26) | −11.56% to −4.14% | 28 / 27 / 27 |
+| Resume | +43.27% (30) | **+42.30%** (30) | +35.25% to +46.34% | 30 / 30 / 30 |
+| Media | −5.10% (25) | +11.23% (19) | −2.12% to +19.81% | 23 / 25 / 29 |
 
-D 只保留为可选参数。留出长工具链里，S 对 F 的中位差是 −8.81%，D 对 F 是 0.00%，但 D 对 S 的中位差为 −6.66%。分母与排序都随配对改变，不能拿两个中位数推算第三个。种子留出只验证同一个生成器下的稳定性，不能当作跨真实项目的泛化证据。
+D remains opt-in because its `+42.30%` regression on `resume` outweighs its `−6.66%` gain on `long`.
 
-## 四、主流 Agent 机制对照
+## 4. Coding Agent Comparison
 
-| 对象与证据 | 机制 | 工程取舍与验证边界 |
+| System & evidence | Mechanism | Engineering trade-offs & scope |
 |---|---|---|
-| Codex [本地真实轨迹实测] [基于公开文档/源码分析] | 通过响应 ID 关联压缩调用与边界。[公开本地压缩路径](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) 构建并替换历史 | 快照、调用、标记分别记录。直接按相邻行取样可能把压缩自身当作普通请求。主分支不保证与本地版本一致 |
-| Claude Code [基于公开文档/源码分析] | [自动摘要与持久指令](https://code.claude.com/docs/en/how-claude-code-works)，可指定压缩重点。[成本指南](https://code.claude.com/docs/en/costs) 给出过滤长工具结果的方法 | 早期细节可能丢失，单次巨型工具输出还可能反复填满窗口。实际缓存代价与任务成功率待实测 |
-| Pi [基于公开文档/源码分析] | [压缩规范](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) 分开设置触发预留与近期保留预算，支持跨轮摘要 | 触发预算与保留预算可以独立调节，回放没有复刻模型摘要、分支或溢出恢复 |
-| ContextScope [离线模拟结果] | 用块级共同前缀、容量和证据取回评测反事实策略 | 不接管真实 Agent。无法重建真实服务端路由、缓存表、推理成本或模型答案 |
+| Codex [local traces] [public docs/source] | Links compaction calls and boundaries by `response_id`; [compact.rs](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) rebuilds history | Snapshots, compaction calls, and ordinary calls must be separated; public `main` may differ from local builds |
+| Claude Code [public docs] | [Auto-compaction & CLAUDE.md](https://code.claude.com/docs/en/how-claude-code-works); [cost guide](https://code.claude.com/docs/en/costs) filters oversized tool outputs | Early details may be lost; large tool results can refill compacted windows; live cache cost unmeasured here |
+| Pi [public docs] | [Compaction spec](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) decouples reserve threshold from recent-retention budget | Reserve and retention tune independently; replay does not run Pi's model summary, branching, or overflow retries |
+| ContextScope [offline simulation] | Block-level common-prefix, capacity, and evidence-retrieval counterfactuals | Does not intercept live agents or model server routing, KV tables, or real code-task accuracy |
 
-**上游评估。** 建议向 Codex 提交跨线程完成事件的文档澄清请求。[已有 #47003](https://github.com/openai/codex/issues/47003) 关注累计用量与压缩计数，切入角度不同。[贡献指南](https://github.com/openai/codex/blob/main/docs/contributing.md) 鼓励通过 Issue 提供证据。现有证据能证明本项目曾误判，不能证明上游计费错误。[英文草稿](UPSTREAM_ISSUE.md) 尚未发送。
+**Upstream feedback assessment.** Cross-file guardian `raw_response_completed` ownership warrants a concise documentation clarification issue on `openai/codex` (distinct from [#47003](https://github.com/openai/codex/issues/47003) on compaction totals). Per [Codex contributing guidelines](https://github.com/openai/codex/blob/main/docs/contributing.md), evidence belongs in an Issue rather than an unsolicited PR.
 
-## 五、复现
+## 5. Reproduction Commands
 
-在已安装依赖的仓库中执行。回放输出目录须为新目录。下面的 JSON 重定向以 PowerShell 7 为例。第二次运行请另选文件名。
+Run from the repository root with dependencies installed (use a fresh output directory on each run):
 
 ```powershell
 python -m benchmarks.run --suite full --output results/reproduction
@@ -149,11 +147,9 @@ python -m benchmarks.forecast > results/forecast-reproduction.json
 python -m pytest -q
 ```
 
-本机历史文件复核另行运行。将输入目录传入变量，保持结果私有。公开回放无需这些文件。
+Optional local trace audit (keep outputs private and outside the repository):
 
 ```powershell
 python -m contextscope analyze --input $traceRoot --before 2027-01-01
 python -m benchmarks.performance --input $traceRoot --before 2027-01-01
 ```
-
-同一文件名日期可能对应不同下载或续写状态。复核前比较文件数和源字节数。所有聚合结果均按本次数据快照解释，日志行字节与模拟 Token 不可直接互换。

@@ -1,91 +1,87 @@
-# ContextScope 评测协议
+# ContextScope Benchmark Protocol
 
-下文的阈值、预算和种子均为公开合成评测参数。真实轨迹实测样本见 [取证复核](EVIDENCE.md)，完整运行结果见 [实验记录](EXPERIMENTS.md)。本协议仅定义评测口径，不预设优化收益。
+[English](BENCHMARK_DESIGN.md) · [简体中文](zh-CN/BENCHMARK_DESIGN.md)
 
-## 1. 三个可被推翻的假设
+All thresholds, budgets, and seeds below are public synthetic benchmark parameters. Observed local Codex trace samples are documented in [Evidence & Forensic Slice](EVIDENCE.md), and full experimental results appear in [Experiment Records](EXPERIMENTS.md). This protocol defines evaluation criteria without assuming positive savings.
 
-| 假设 | 验证方法 | 什么结果会削弱假设 |
+## 1. Three Falsifiable Hypotheses
+
+| Hypothesis | Test method | What would falsify it |
 |---|---|---|
-| H1 压缩降低单次总输入，却可能在短任务中提高累计输入和摘要成本 | 同一前缀分叉，比较保留与立即压缩，扫描后续请求数和缓存折扣，跟踪首次与持续回本 | 在所有可行短窗口、各成本参数下，压缩始终更便宜 |
-| H2 长时间中断会改变保留前缀的价值，固定压缩阈值可能错过更便宜的时机 | 历史数据按空闲时长分层，再在相同合成工作负载上改变缓存存活情景。比较固定阈值和自适应策略 | 改变存活情景后动作排序稳定，移除间隔信息也不影响结果 |
-| H3 单看字节数容易选错要裁剪的工具结果，尤其是有后续证据依赖时 | 固定证据需求，独立改变字节、模拟 Token 和复用频率，比较纯字节截断与可取回引用 | 同等证据完整性下，纯字节策略持续占优或引用取回的代价抵消全部收益 |
+| H1: Compaction shrinks single-turn input yet can raise cumulative input and summary cost on short tasks | Fork from the same pre-warmed prefix (keep vs. compact once), scan horizon and cache discount `r`, track first & persistent break-even | Compaction is cheaper across all feasible short windows and cost parameters |
+| H2: Long idle gaps alter the value of preserving prefixes, so fixed thresholds can mis-time compaction | Stratify real traces by idle gap; vary cache-survival regimes on identical synthetic workloads comparing fixed vs. adaptive policies | Action rankings stay invariant across survival regimes and removing gap features changes nothing |
+| H3: Sizing tool results by raw bytes alone clips the wrong items when downstream queries require tail evidence | Fix evidence queries while independently varying bytes, simulated tokens, and reuse frequency; compare byte clipping vs. retrievable references | Byte clipping matches evidence completeness or retrieval overhead erases all gains |
 
-## 2. 观测组 O · 真实 Codex 默认行为
+## 2. Observational Group O · Real Codex Traces
 
-仅描述已发生的行为，不把 O 与合成策略直接相减。默认保留所有合法样本并报告缺失率。所需事件字段见 [架构](ARCHITECTURE.md)。
+Describes observed behavior only; never subtracts observed metrics directly against simulated policies. Keeps all valid records and reports missingness explicitly. Event fields are defined in [Architecture](ARCHITECTURE.md).
 
-**O1 压缩三元组。** 同一文件、线程、轮次、已知模型。按记录顺序排除已识别审查调用，围绕一个顶层压缩标记找到唯一匹配响应 M、前一条普通候选 P 和下一条普通候选 R1。要求顺序 P → M → 标记 → R1，不能跳过其他歧义调用、缺损区间或第二次压缩。M 必须由压缩响应 ID 确认。报告所有剔除原因。单独跟踪 R2 至 R4，遇到边界停止，逐位置给出可用样本数和完整窗口子集。
+**O1 Compaction triplets.** Same file, thread, turn, and known model. Exclude `codex-auto-review` calls; around each top-level `compacted` marker, require strict sequence `P → M → compacted → R1` where `M` is verified by `compaction_response_id` with no intervening corrupt barriers or extra compactions. Report all exclusion reasons. Track `R2`–`R4` until any boundary and report both per-position counts and the complete-window subset.
 
-- 每条响应取 I 为输入、H 为缓存输入、U = I − H。报告 H/I 的逐条中位数和 ΣH/ΣI 的加权值。两者都不表示请求级命中概率。
-- 分开报告 P、M、R1 的 I、U、H/I，配对差 U(R1) − U(P) 的中位数、总和、方向计数和线程等权结果。M 只计一次。恢复曲线展示各位置分布，不预设能恢复至原水平。
-- 负对照在非压缩区域选同线程、模型、轮内相邻普通请求，优先匹配前置 I 相差不超过 10% 的最近候选，不重复使用。缺匹配则报告覆盖率。探索性关联不推断因果。
+- Compute `U = I − H` per response; report both per-response median `H/I` and weighted `ΣH/ΣI` (neither is request hit probability).
+- Report P, M, R1 separately alongside `U(R1) − U(P)` median, sum, direction counts, and thread-equal medians. Count M once.
+- Negative control: adjacent non-compacted ordinary calls in the same file, thread, turn, and model within ±10% of P's input tokens (sampled without replacement). Report matched coverage.
 
-**O2 空闲分层。** 以相邻任务的开始和结束事件求空闲毫秒，要求同文件同线程、模型可比、时间顺序合法，中间无压缩、无跳轮。将下一任务首条普通用量与任务级 TTFT 关联。仅有用量时可进入单列的覆盖率统计。主表用小于 5 分钟、5 至不足 30 分钟、至少 30 分钟三个箱。另报告同线程同模型同时具有长短样本的子集，以及前置输入长度分层。分箱用于描述，不用于反推服务端 TTL。网络、负载和模型路由均可能混杂。
+**O2 Idle stratification.** Measure elapsed milliseconds from previous task completion to next task start within the same file, thread, and model with no intervening compaction, abort, or barrier. Link next task's first ordinary usage and task-level TTFT across `< 5 min`, `5 to < 30 min`, and `>= 30 min` bins, plus the matched `(thread, model)` subset and 100k prior-input bands. Descriptive only—never used to infer server TTL.
 
-**O3 工具体积。** 按解压后的完整 JSONL 二进制行计量，包含行尾。输出 P50/P95/P99、最大值、媒体行占比、媒体行字节占比、按线程分布。媒体 URL 与文本字段用 UTF-8 字节单列。没有完整请求体时不报告线上带宽。不得用媒体字节除以固定常数推导视觉或音频 Token。
+**O3 Tool payloads.** Measure uncompressed full JSONL lines including line endings. Report P50/P95/P99, max, multimodal row/byte fractions, per-thread breakdown, separated text/image/audio UTF-8 byte totals, and in-memory exact SHA-256 image-URL deduplication ceiling. Never convert JSONL bytes into network bandwidth or visual tokens.
 
-**O4 归因审计。** 给出源事件数、唯一响应数、重复来源、冲突、缺失引用、角色覆盖率及审查份额。分别发布主账本和补充视图。将简单相加与按响应合并比较，只衡量日志统计偏差。
+**O4 Ledger audit.** Report raw event counts, unique response IDs, duplicate sources, conflicts, missing references, role coverage, and review share. Keep primary and secondary views separate; compare naive sum vs. deduplicated union strictly as a local accounting-bias metric.
 
-## 3. 受控对照与策略
+## 3. Controlled Policies
 
-| 组别 | 决策规则 | 作用 |
+| Policy | Rule | Role |
 |---|---|---|
-| K · 保留历史 | 只追加原始块，不主动压缩。超过可用容量即标记不可行 | H1 的可行区间对照 |
-| F · 固定阈值 | 加入新结果后超过可用容量的 80% 就压缩，保留最新 20,000 个模拟 Token 对应的完整块 | 可执行的主成本基线 |
-| P · Pi 风格 | 按窗口减预留量触发，保留完整的近期块，将旧块替换为摘要。预留 16,384，近期预算 20,000 | 竞品机制参考，绝不标成 Pi 实测 |
-| B · 字节优先 | 在 F 上对每个新工具结果应用固定字节上限，超出部分直接截断 | 信息损失对照，调用元数据不截断 |
-| S · ContextScope | 在容量及依赖约束内，比较保留、仅限制新结果、整体压缩、先限制再压缩的预计累计代价 | 验证缓存、载荷和证据取回共同作用 |
+| **K** · Keep all | Append raw blocks only; fail on capacity overflow | Feasibility baseline for H1 |
+| **F** · Fixed threshold | Compact when projected input exceeds 80% of available capacity, keeping latest 20,000 simulated tokens | Executable primary cost baseline |
+| **P** · Pi-style | Trigger at `window − reserve` (16,384), keep recent 20,000 tokens, summarize older blocks | Public competitor mechanism reference (never labeled live Pi measurement) |
+| **B** · Byte-clip | Apply F plus fixed per-tool byte clipping (preserving call metadata) | Information-loss control |
+| **S** · ContextScope | Within capacity and dependency constraints, evaluate `keep`, `ref`, `compact`, and `ref+compact` over a 4-step lookahead | Tests joint cache, payload, and retrieval trade-offs |
 
-[基于公开文档/源码分析] [Pi 压缩说明](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) 描述了预留量和近期保留预算。P 仅复现触发和保留原则，省略实际模型摘要、重试与分支处理。Claude Code 等留待技术报告讨论，不进入性能排名。
+**[Public docs / source analysis]** [Pi compaction docs](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) specify reserve and keep-recent budgets. Policy **P** reproduces only the trigger and split rule without running Pi's model summarizer, retries, or branching.
 
-**统一动作语义。** 决策发生在工具结果到达、下一次普通请求发出之前。可用容量 Q = 窗口 W − 预留量。P 在预计长度超过 Q 时先压缩再发出。所有策略都必须满足重写后长度 ≤ Q。摘要请求也必须可执行，第一版使用同一窗口上限，预留摘要输出空间。若触发太晚导致输入和摘要输出无法放入窗口，记失败。近期块按从新到旧累计到目标或耗尽，在完整依赖边界切分。不可压缩块、系统前缀和未完成工具对始终保留。
+**Unified action semantics.** Decisions occur after a tool output arrives and before the next ordinary request. Available capacity `Q = W − reserve`. All post-action contexts must satisfy `length <= Q`, and summary calls must fit within `W`. Recent blocks accumulate newest-first on indivisible dependency boundaries; pinned system prefixes and incomplete call/result pairs are never dropped.
 
-**S 的决策规则。** 只使用过去和当前可见量。用最近至多 4 次新增块的 Token 中位数估计未来增量，冷启动取当前新增量。默认向前估计 4 次普通请求，在给定的存活情景下计算每个当前动作加后续固定阈值兜底的预计成本。预测期间保留各候选自己的缓存状态。引用的预期取回次数使用预设概率，不读取未来查询。禁止访问生成器的证据标签和实际剩余长度。若预测成本相同，优先少改动旧前缀，再优先少取回。无可行动作则失败，拒绝默默丢弃必要证据。
+**S decision rule.** Uses past and current visible state only: forecasts future tool growth as the median of the last 4 tool sizes (cold-start: current tool), evaluates 4 future ordinary steps under the configured cache-survival model with a fixed-threshold fallback, tracks each candidate's own cache state, and prices expected retrieval with `fetch_prior` without reading future queries, answer keys, or remaining task length. Ties favor fewer prefix mutations, then fewer retrievals.
 
-## 4. 同一工作负载如何回放
+## 4. Replay Mechanics
 
-1. 独立生成稳定系统前缀、工具调用与返回、用户增量、间隔、查询和原子事实。每块有顺序、版本、显式模拟 Token 数与字节数。字节和 Token 由两组独立参数控制。使用确定性布局，不复制真实日志正文。先生成输入，再为各策略复制相同的空缓存或共同预热状态。
-2. 合成摘要按固定预算写入最近的完整事实，摘要具有新版本标识。拟定预算 1,024 个模拟 Token，上限取实际可压缩量。裁剪结果或引用只暴露保留范围内的事实。查询通过公开的工具引用请求证据，评价端用独立真值核对。允许一次显式取回，计入请求、载荷、输入及缓存变化。摘要不能凭空恢复已删除的事实。
-3. 模拟器仅与上一次可复用的请求前缀比较，按有序块标识、版本和长度求最长连续公共前缀 L。保守取整到完整块。存活时 H = g × floor(L/g)，失效时 H = 0，g 为模拟复用粒度。更新后的请求成为下一步状态。摘要调用默认用独立缓存域，另做共用缓存域消融。真实服务可能复用更多历史或采用不同粒度。
-4. S 只看到当前已知间隔。模拟缓存模型用场景配置的失效规则，策略以独立参数预测存活。增加预测失配场景。前缀一致只表示模拟可复用上限。[OpenAI 缓存文档](https://developers.openai.com/api/docs/guides/prompt-caching/) 说明相同前缀需有匹配缓存才可复用。服务端实际缓存表和路由均不可见。
-5. 每个动作输出长度、前缀长度、缓存输入、未缓存输入、摘要与取回成本、容量状态、事实覆盖和失败原因。相同输入与种子对应相同外生事件，策略自身产生的摘要、检索请求另行计数。
+1. Generate deterministic system prefix, tool call/result blocks, user turns, idle gaps, queries, and atomic facts with independent byte and token parameters. Copy identical initial state to every policy.
+2. Synthetic summaries hold at most `summary // 128` (default 8) most recent facts or references from compressible blocks and mint a new block version. Queries request evidence by tool reference; explicit retrieval incurs a `fetch` charge. Summaries never invent dropped facts.
+3. Prefix cache compares only the immediately preceding request in the same cache domain, computing longest matching block prefix `L` and quantized hits `H = grain * floor(L / grain)` when alive (`0` otherwise). Summary calls default to an isolated cache domain, with a shared-domain ablation.
+4. S observes only the current gap; cache survival uses the scenario's TTL while S predicts with `predicted_ttl` (enabling misprediction tests). Per [OpenAI prompt caching docs](https://developers.openai.com/api/docs/guides/prompt-caching/), identical prefixes represent a reuse upper bound only.
+5. Every step logs input length, prefix length, cached/uncached tokens, ordinary/summary/fetch charges, capacity status, fact coverage, and failure reason.
 
-## 5. 成本、盈亏平衡与质量约束
+## 5. Cost, Break-Even & Quality Gates
 
-使用归一化成本单位，未缓存输入权重为 1，缓存读取权重为 r，输出权重为 w。模拟的单请求成本为
+Normalized per-request cost (uncached weight `1`, cache-read weight `r`, output weight `w`):
 
 ```text
 cost = (I - H) + r × H + w × O
-C(policy, n) = 前 n 次普通请求及关联的摘要、取回请求成本之和
-G(n) = C(K, n) - C(立即压缩, n)
+C(policy, n) = sum of first n ordinary requests plus associated summary and fetch calls
+G(n) = C(K, n) - C(M, n)
 ```
 
-O 表示输出 Token。两个分支共享相同的决策前快照，立即压缩分支只在起点压缩一次，之后与 K 一样仅追加，便于隔离单次动作。起点 M 算入压缩分支一次。保留路径的未来缓存情况由模拟器产生，禁止直接借用实际压缩后的 H。两条路径使用相同外生任务，普通输出长度固定。模型暂不单列缓存写入价和本地存储价，保留原始计数，不给出真实账单金额。
+Branches **K** and **M** share the same pre-warmed prefix; **M** compacts once at step 1 and appends thereafter. First break-even is the earliest `n` with `G(n) >= 0`; persistent break-even holds from `n` through the end of the common feasible window. Unreached windows are right-censored; overflow stops comparison and never fills zero/infinite cost.
 
-- 首次回本为最早满足 G(n) ≥ 0 的 n。持续回本要求从 n 到共同可行窗口末尾均满足 G ≥ 0。每一步都计算，不能只检查几个采样点。
-- 若窗口结束仍未回本，记为右删失。任一分支超容量时终止共同窗口并另报不可行原因。无有效共同请求记为不可比较。不得把不可行分支成本设为零或无穷后计入节省。
-- **主指标**为相同场景、种子和请求范围下 S 相对 F 的归一化累计成本差与相对变化，分母为 F 的成本。仅在双方完成且必需事实全部保留时报告等质量差值，必须同时报告全样本可行率、证据完整率和配对覆盖率。未满足质量约束的结果保留在表中并标注。
-- **证据召回率**为取回后正确提供的必需事实数除以需求总数。另报首次可见召回率、全事实满足的查询比例、额外取回次数。无事实需求时为缺失。该指标只验证信息可得性，不等同真实编程任务通过率。
-- **次指标**包括累计 U、ΣH/ΣI、前缀复用上限 ΣL/ΣI、工具载荷字节、峰值上下文、压缩频次、恢复曲线和回本分布。模拟不生成服务端 TTFT。真实本地解析性能另测吞吐、峰值内存与墙钟时间。
+- **Primary metric:** per-seed `(S − F) / F` computed strictly on pairs where both policies complete with 100% required facts preserved, reported alongside full-sample feasibility, evidence completeness, and eligible pair coverage.
+- **Evidence recall:** post-retrieval satisfied facts divided by total required facts, reported alongside first-pass recall, all-facts query success rate, and extra fetch count. Proxy for retrievability only—not real coding-task pass rate.
+- **Secondary metrics:** cumulative uncached tokens `U`, `ΣH/ΣI`, prefix bound `ΣL/ΣI`, payload bytes, peak context, summary count, recovery curves, and break-even distributions. Simulation does not fabricate server TTFT.
 
-## 6. 实验矩阵与消融
+## 6. Experiment Matrix & Ablations
 
-以下是可复现起点，禁止依据结果反向挑选最佳参数。
+Fixed upfront; no post-hoc parameter cherry-picking.
 
-| 项目 | 预设 |
+| Dimension | Configuration |
 |---|---|
-| 四类场景 | 短任务收尾、长工具链逼近容量、间隔后恢复、媒体密集且回查旧证据 |
-| 默认配置 | W = 131,072，预留 16,384，g = 128，r = 0.1，w = 3，单工具预算 256 KiB，取回先验 0.25 |
-| 回放长度 | 1、4、16、64 次普通请求，短于目标的自然终止另计 |
-| 敏感性 | r 取 0、0.1、0.5、1。存活情景取始终保留、按预设间隔失效、每次失效。间隔阈值取 5、30、60 分钟，仅为情景参数 |
-| 单因素消融 | 关闭缓存估值、忽略间隔、关闭局部预算、禁止取回、共用摘要缓存域、缩短预测窗口至 1 次 |
-| 随机性与成本 | 快速版种子 17，完整实验种子 0 至 29。默认逐项变化，避免全笛卡尔积。所有策略共用输入及随机数计划 |
+| Scenarios | `short` (early exit), `long` (approaching capacity), `resume` (post-idle recovery), `media` (multimodal tail + old-evidence lookback) |
+| Defaults | `W = 131,072`, `reserve = 16,384`, `grain = 128`, `r = 0.1`, `w = 3`, `budget = 256 KiB`, `fetch_prior = 0.25` |
+| Lengths | 1, 4, 16, 64 ordinary requests (deduplicated at natural task limit) |
+| Sensitivity | `r ∈ {0, 0.1, 0.5, 1}`; survival: always, never, 5m, 30m, 60m, mispredicted TTL |
+| Single-factor ablations | `value_cache=False`, `ignore_gap=True`, `local=False`, `fetch=False`, `shared=True`, `horizon=1`, plus opt-in `forecast_at_capacity=True` |
+| Seeds & stats | Quick: seed 17; Full: seeds 0–29 (holdout: 30–59); 2,000-resample 95% bootstrap CIs when `n >= 10`, else per-group directions and leave-one-out medians |
 
-先跑解析与隐私真值套件，再跑主对照，最后做单因素消融。历史组按线程聚类，模拟组按场景内种子配对。样本足够时按线程或种子做 2,000 次聚类重采样，报告 95% 区间。少于 10 个独立组时展示逐组方向和留一组敏感性，不做显著性断言。中位数对偶数取中间两项平均，尾部分位使用最近秩。性能测试单独预热 1 次，重复 5 次报告中位数，记录运行环境。
-
-## 7. 复现入口与验收契约
-
-在全新环境完成包安装后，以下离线命令可生成合成样本、运行全部策略、核验不变量并输出表格与 JSON：
+## 7. Reproduction Entry Points & Acceptance Contract
 
 ```bash
 python -m benchmarks.run --suite quick
@@ -93,8 +89,6 @@ python -m benchmarks.run --suite full --output results/full
 python -m pytest -q
 ```
 
-模块分工：`benchmarks/generate.py` 生成带真值工作负载，`benchmarks/run.py` 调用库并验证结果，`benchmarks/scenarios/` 存配置，`benchmarks/expected/` 存手工可核对的微型样本。真实分析是单独的本地命令，不纳入默认 Benchmark 或 CI。
+Modules: `benchmarks/generate.py` (workloads), `benchmarks/run.py` (runner & invariants), `benchmarks/scenarios/` (configs), `benchmarks/expected/` (hand-verified synthetic fixture). Local trace analysis stays outside default benchmarks and CI.
 
-每次运行记录协议版本、代码版本、公开配置、种子、场景 ID、策略名、证据类别、样本数量、失败数、缺失原因与原始分项。时间、主机信息及性能数据与确定性结果分文件。相同版本和配置重复运行时，确定性指标须一致。
-
-**验收底线。** 合成真值去重与角色归因逐条相符，未知角色不猜测。测试压缩快照重复、缺 ID、跨文件继承、取消、损坏或超限行、伪路径及媒体泄漏。手算样例覆盖零缓存、前缀首块变动、完整追加、成本重复计算、无回本、超容量、取回不全和相同成本。禁止把达成预设节省比例当作测试通过条件。
+**Acceptance baseline:** synthetic ground-truth deduplication and role attribution must match row-for-row; privacy tests verify snapshot duplicates, missing IDs, cross-file inheritance, aborts, corrupt/oversized lines, fake paths, and media leakage; unit tests verify zero-cache, mutated first block, pure append, break-even, overflow, incomplete retrieval, and tie-breaking. Preset savings targets are never test assertions.

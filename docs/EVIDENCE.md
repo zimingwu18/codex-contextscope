@@ -1,68 +1,70 @@
-# 取证复核 · 压缩调用归因
+# Forensic Verification · Compaction Call Attribution
 
-**[本地真实轨迹实测]** 下列数字来自同一批本机历史轨迹的只读复核，用于确定解析和评测规则。它们不是公开合成 Benchmark 的预期结果，也不代表所有 Codex 用户。
+[English](EVIDENCE.md) · [简体中文](zh-CN/EVIDENCE.md)
 
-## 为什么需要更正
+**[Observed on local Codex traces]** The figures below come from a read-only audit of local historical Codex rollouts used to finalize parsing and evaluation rules. They are not expected outputs of the synthetic benchmark fixture and do not represent all Codex users.
 
-第一轮分析将顶层 `compacted` 之前的最近一条用量当作普通请求。复核将该标记里的 `compaction_response_id` 与 `token_usage_record.response_id` 连接。原先纳入的 17 组中，17 组的前一条用量都对应压缩调用本身。原先报告的 33.2 倍比较了压缩调用和恢复请求，应从普通请求前后对比、标题及求职材料中撤下。
+## Why a Correction Was Necessary
 
-### 样本筛选
+The first exploratory pass treated the nearest usage record immediately before each top-level `compacted` marker as the prior ordinary request. Joining `compacted.compaction_response_id` against `token_usage_record.response_id` showed that in **17 of 17** matched windows, that preceding record was the compaction call itself (**M**). The initial **33.2x** figure compared the compaction call against the post-compaction request and was retracted from ordinary before/after comparisons.
 
-| 核查项 | 观察值 |
+### Sample filtering
+
+| Audit check | Observed count |
 |---|---:|
-| 2027 年 1 月 1 日之前按文件名筛选的历史轨迹 | 310 个文件，869,444,238 B |
-| 顶层压缩事件 | 43 |
-| 带压缩响应 ID 的事件 | 27 |
-| 可连接至主用量记录的压缩响应 ID | 27 |
-| 带最近用量快照的事件 | 40 |
-| 快照可匹配原用量且数值相同 | 40 |
-| 同文件内有前后非审查用量的边界 | 26 |
-| 其中两侧同轮、已知且相同模型 | 17 |
-| 在上述 17 组中继续向前找到普通候选并通过响应 ID 核对 | 17 组，7 个线程 |
+| Historical rollouts dated strictly before `2027-01-01` | 310 files, 869,444,238 B |
+| Top-level `compacted` markers | 43 |
+| Markers carrying `compaction_response_id` | 27 |
+| Compaction response IDs linked to a primary usage record | 27 |
+| Markers carrying `latest_token_usage_record` snapshot | 40 |
+| Snapshots matching the original usage record identically | 40 |
+| Boundaries with non-review usage on both sides in the same file | 26 |
+| Subset with same turn, known and identical model on both sides | 17 |
+| Subset with an earlier ordinary candidate P verified by `response_id` | 17 windows, 7 threads |
 
-以上是不同核查视角，带 ID 的事件数和双侧可配对数不能直接相减解释缺失原因。其余 9 个双侧窗口缺少模型字段。另有 17 个边界无法在同一文件得到双侧非审查记录。未将其解释为没有压缩开销。
+These rows represent distinct audit views and cannot be subtracted directly to explain missingness. The remaining 9 two-sided windows lacked comparable model fields; 17 other boundaries lacked two-sided non-review records in the same file and are not interpreted as zero-cost compactions.
 
-## 更正后的三元组
+## Corrected P / M / R1 Triplets
 
-按记录顺序在同文件、同轮、同模型内取 P、M、R1。排除明确标记的自动审查调用，P 和 R1 都不在已知压缩响应 ID 集合内。用量取每次响应自身的 `usage`。表内每列独立求中位数。
+Selected in file order within the same file, thread, turn, and known model, excluding `codex-auto-review` calls and verifying neither P nor R1 belongs to the compaction response ID set. Each column reports an independent median:
 
-| 角色 | 输入 Token | 缓存输入占比 | 未缓存输入 Token |
+| Role | Input tokens | Cached fraction | Uncached input tokens |
 |---|---:|---:|---:|
-| P · 压缩调用前的普通候选 | 244,729 | 99.59% | 1,287 |
-| M · 压缩调用 | 245,507 | 99.90% | 347 |
-| R1 · 压缩后首次普通候选 | 23,078 | 50.78% | 11,535 |
+| P · pre-compaction ordinary candidate | 244,729 | 99.59% | 1,287 |
+| M · compaction call itself | 245,507 | 99.90% | 347 |
+| R1 · first post-compaction ordinary candidate | 23,078 | 50.78% | 11,535 |
 
-R1 与 P 的输入中位数相比下降约 90.57%。未缓存输入的中位数之比为 8.96，逐对比值的中位数约为 8.99。两个指标不同。16 组未缓存输入增加，1 组下降。逐对差值中位数为 +10,244。以线程为单位先求配对差中位数，7 个线程中 6 个为正。
+R1 median input drops **90.57%** relative to P. Ratio of median uncached inputs is **8.96x** (`11,535 / 1,287`); median of pairwise ratios is **8.99x**. Uncached input increased in **16/17** windows and decreased in **1/17** (pairwise median delta **+10,244**). Aggregating by thread first gives positive medians in **6 of 7** threads.
 
-| 未缓存输入汇总 | Token |
+| Uncached input sum | Tokens |
 |---|---:|
-| ΣU(P) | 454,608 |
-| ΣU(M) | 18,653 |
-| ΣU(R1) | 208,768 |
-| Σ[U(R1) − U(P)] | −245,840 |
+| `ΣU(P)` | 454,608 |
+| `ΣU(M)` | 18,653 |
+| `ΣU(R1)` | 208,768 |
+| `Σ[U(R1) − U(P)]` | −245,840 |
 
-**反例决定了总量方向。** 唯一下降的配对从 432,654 降至 8,228。保留这个长尾样本，并同时展示典型变化与总量。即使分别统计了 M，P 也不能代表不压缩时的下一次请求。上述差值不能用于声称压缩节省或增加了多少账单费用。
+**One outlier reverses the sum.** The sole decreasing window fell from 432,654 to 8,228. We keep this long-tail sample and report both typical change and unweighted sums. Even after separating M, P cannot represent the counterfactual next request had compaction not occurred, so these deltas are not used to claim live billing savings or increases.
 
-### 同一文件的脱敏数值切片
+### Sanitized single-file numeric slice
 
-仅列相对首条记录的时间，省略路径、原始 ID 和内容。行号为解压后的文件内序号。
+Timestamps are zeroed relative to the first row; paths, raw IDs, and content are omitted. Line numbers are uncompressed file line indices:
 
-| 角色 | 行号 | 相对时间（毫秒） | 输入 | 缓存输入 | 未缓存输入 |
+| Role | Line | Relative time (ms) | Input | Cached input | Uncached input |
 |---|---:|---:|---:|---:|---:|
 | P | 381 | 0 | 449,777 | 446,336 | 3,441 |
 | M | 385 | 163,304 | 453,234 | 453,120 | 114 |
 | R1 | 397 | 171,145 | 25,103 | 13,568 | 11,535 |
 
-时间为事件时间戳之差，不能解释为单次服务端推理延迟。未识别的内部调用仍可能影响普通候选分类。解析器保留角色来源与缺失状态，完整实验与消融复核见 [实验记录](EXPERIMENTS.md)。
+Relative times reflect event timestamps only and cannot be interpreted as server inference latency. Unidentified internal calls may still affect ordinary candidate classification; the parser preserves role origins and missingness explicitly. Full experiment results appear in [Experiment Records](EXPERIMENTS.md).
 
-## 其他影响设计的本地证据
+## Additional Local Evidence Shaping Design
 
-- 10,514 个主用量响应中有 2,377 个也在另一种响应完成事件中出现，输入与缓存输入字段一致。不能直接将两路日志的计数相加。
-- 7,770 条工具返回行中，712 条含图片或音频，合计 754,610,443 B，占全部工具返回行 781,329,509 B 的 96.58%。统计完整序列化记录，与纯媒体字段长度不同。
-- 早期探索的相邻任务样本中，空闲不足 5 分钟的 162 组与至少 30 分钟的 46 组，任务 TTFT 中位数分别为 3,314.5 和 8,918.5 毫秒。这两个组的任务、模型及运行条件没有随机化。不能据此确定缓存淘汰时间或估计改变策略后的时延。
+- **Cross-file overlap:** 2,377 of 10,514 primary usage responses also appeared in secondary `raw_response_completed` events with identical `input_tokens` and `cached_input_tokens`. The two streams cannot be summed naively.
+- **Multimodal tail:** Across 7,770 tool return lines, 712 containing images or audio totaled 754,610,443 B out of 781,329,509 B (**96.58%**), measuring complete serialized JSONL records rather than decoded media payloads.
+- **Idle gaps:** Across adjacent tasks, 162 pairs with `< 5 min` idle gap had median TTFT **3,314.5 ms** vs. **8,918.5 ms** for 46 pairs with `>= 30 min`. Because tasks, models, and runtime conditions were not randomized, these bins do not define a server cache TTL or predict latency changes under alternative policies.
 
-## 公开机制参考
+## Public Mechanism References
 
-[基于公开文档/源码分析] Codex 公开源码的 [compact.rs](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) 包含压缩历史构建与替换逻辑。[OpenAI 压缩文档](https://developers.openai.com/api/docs/guides/compaction/) 说明接口可以返回不透明的压缩项。公开主分支和 API 文档不能证明每条本地轨迹使用相同实现。上述归因依据本地响应 ID 连接，未解码任何加密内容。
+**[Public docs / source analysis]** Codex's public [compact.rs](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) implements history compaction and replacement, and the [OpenAI Compaction Guide](https://developers.openai.com/api/docs/guides/compaction/) notes that APIs may return opaque compaction items. Public `main` and API docs do not guarantee identical behavior across local builds; our attribution relies strictly on local `response_id` joins without decoding any encrypted content.
 
-设计与实现入口见 [架构](ARCHITECTURE.md) 和 [评测协议](BENCHMARK_DESIGN.md)。
+See [Architecture](ARCHITECTURE.md) and [Benchmark Protocol](BENCHMARK_DESIGN.md) for system design and evaluation rules.

@@ -6,7 +6,7 @@
 
 ContextScope 是一个面向 **OpenAI Codex CLI / Desktop** 真实长程轨迹（`token_usage_record`、`compacted`、`raw_response_completed`、`codex-auto-review`）的离线 Prompt Cache 审计与多模态上下文预算评测框架。采集解析层通过 `TraceAdapter`（`CodexAdapter` / `GenericJSONLAdapter`）与核心归因、载荷统计及策略回放引擎解耦，支持按能力声明扩展至其他 Coding Agent。
 
-[排障报告](docs/TECHNICAL_REPORT.md) · [实验数据与消融](docs/EXPERIMENTS.md) · [架构设计](docs/ARCHITECTURE.md) · [本地使用指南](docs/DEVELOPMENT.md) · [评测协议](docs/BENCHMARK_DESIGN.md)
+[排障报告](docs/zh-CN/TECHNICAL_REPORT.md) · [实验数据与消融](docs/zh-CN/EXPERIMENTS.md) · [架构设计](docs/zh-CN/ARCHITECTURE.md) · [本地使用指南](docs/zh-CN/DEVELOPMENT.md) · [评测协议](docs/zh-CN/BENCHMARK_DESIGN.md)
 
 ## 先看一次压缩前后发生了什么
 
@@ -19,7 +19,7 @@ ContextScope 是一个面向 **OpenAI Codex CLI / Desktop** 真实长程轨迹�
 | 压缩后第 1 次普通请求（R1） | 23,078 | 11,535 | 50.78% |
 | 压缩后第 4 次普通请求（R4） | 29,439 | 1,150 | 95.66% |
 
-* 17 组中有 **16 组**未缓存输入上升（逐对中位比 8.99 倍，配对差中位数 +10,244），唯一长尾下降样本（432,654 → 8,228）使总量反向变化（−245,840）。原始轨迹留在本机，[脱敏数值切片与筛选规则](docs/EVIDENCE.md)说明了口径差异。
+* 17 组中有 **16 组**未缓存输入上升（逐对中位比 8.99 倍，配对差中位数 +10,244），唯一长尾下降样本（432,654 → 8,228）使总量反向变化（−245,840）。原始轨迹留在本机，[脱敏数值切片与筛选规则](docs/zh-CN/EVIDENCE.md)说明了口径差异。
 * **跨文件镜像去重**：2,377 条 `raw_response_completed` 补充事件与另一文件中的主用量记录完全重叠，直接相加会产生 **15.38%** 的本地统计高估（无计费错误证据）。
 * **多模态长尾与去重上限**：7,770 条工具返回行中，含图/音频的 712 条（9.16%）占全部序列化体积的 **96.58%**；精确图片哈希去重仅能削减 2.85% 图片字节，解析器在内存内完成哈希计数且不导出任何原始 URL 或摘要。
 
@@ -88,6 +88,6 @@ python -m benchmarks.forecast > results/benchmark-v1/forecast.json
 
 ## 分析自己的数据
 
-将 `--input` 换成单个 `.jsonl`、`.jsonl.zst` 或含 rollout 文件的本地目录。默认在内存中脱敏并输出统计，源文件只读。若要生成私有事件文件，先阅读[脱敏与抽样说明](docs/DEVELOPMENT.md)。导出目录必须位于输入树和代码仓库之外。
+将 `--input` 换成单个 `.jsonl`、`.jsonl.zst` 或含 rollout 文件的本地目录。默认在内存中脱敏并输出统计，源文件只读。若要生成私有事件文件，先阅读[脱敏与抽样说明](docs/zh-CN/DEVELOPMENT.md)。导出目录必须位于输入树和代码仓库之外。
 
 **请勿把真实轨迹、匿名投影或私有统计提交到仓库。** 运行 `python tools/check_release.py --staged` 可在本地检查待提交文件，该命令不会上传任何内容。

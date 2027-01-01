@@ -6,7 +6,7 @@
 
 ContextScope is an offline prompt-cache auditing and multimodal context-budget evaluation framework built on real long-horizon **OpenAI Codex CLI / Desktop** rollouts (`token_usage_record`, `compacted`, `raw_response_completed`, `codex-auto-review`). Its ingestion layer is decoupled through a `TraceAdapter` interface (`CodexAdapter`, `GenericJSONLAdapter`) with explicit capability declarations so the core ledger, payload profiler, and policy replay engine extend cleanly to other coding agents.
 
-[Technical Report (ZH)](docs/TECHNICAL_REPORT.md) · [Experiments & Ablations (ZH)](docs/EXPERIMENTS.md) · [Architecture (ZH)](docs/ARCHITECTURE.md) · [Development Guide (ZH)](docs/DEVELOPMENT.md) · [Benchmark Protocol (ZH)](docs/BENCHMARK_DESIGN.md)
+[Technical Report](docs/TECHNICAL_REPORT.md) · [Experiments & Ablations](docs/EXPERIMENTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Development Guide](docs/DEVELOPMENT.md) · [Benchmark Protocol](docs/BENCHMARK_DESIGN.md)
 
 ## Real Codex Rollout Findings
 

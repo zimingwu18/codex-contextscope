@@ -1,34 +1,36 @@
-# 上下文缩小了 90%，未缓存 Token 却涨到近 9 倍
+# Context Shrank by 90%, Yet Uncached Tokens Jumped Nearly 9x
 
-## 一、一次压缩，三张账单
+[English](TECHNICAL_REPORT.md) · [简体中文](zh-CN/TECHNICAL_REPORT.md)
 
-Codex 连续读文件、跑测试，压缩后首个请求的输入中位数降了 90.57%，未缓存输入却变成原来的 8.96 倍。要判断压缩是否划算，得把摘要调用和后续请求一起算。
+## 1. One Compaction, Three Bills
 
-## 二、第 385 行是谁的请求？
+When Codex reads files and runs tests across a long session, the first ordinary request after compaction sees a **90.57%** drop in median input tokens, yet its median uncached input jumps **8.96x**. Deciding whether compaction actually pays off requires accounting for the summary call and the subsequent requests together.
 
-**[本地真实轨迹实测]** 我从 310 个 Codex 轨迹文件里找到了 43 个顶层 `compacted` 标记。最初的做法很直接，取标记前后各一条用量记录，比较两次请求的输入。第一版算出了 33.2 倍。
+## 2. Whose Request Was Line 385?
 
-这个数字经不起一次 ID 连接。
+**[Observed on local Codex traces]** Across 310 local Codex rollout files, I found 43 top-level `compacted` markers. The naive first pass grabbed the nearest usage record before and after each marker and compared them—producing an apparent **33.2x** jump.
 
-### 11 毫秒前的那条记录
+That number did not survive a single ID join.
 
-下面四行来自同一个 JSONL 文件。保留解压后的原始行号和字段值，时间戳相对第 381 行归零。为避免披露会话标识，最后一列只记录 ID 是否与第 386 行的 `compaction_response_id` 相同。
+### The record 11 milliseconds earlier
+
+The four lines below come from the same JSONL file, keeping uncompressed line numbers and exact token counts while zeroing timestamps relative to line 381. To avoid exposing session identifiers, the last column only indicates whether `response_id` equals line 386's `compaction_response_id`:
 
 ```text
-line  timestamp Δms  type                input_tokens  cached_input_tokens  ID 相同
- 381              0  token_usage_record       449777               446336       否
- 385         163304  token_usage_record       453234               453120       是
+line  timestamp Δms  type                input_tokens  cached_input_tokens  same ID
+ 381              0  token_usage_record       449777               446336       no
+ 385         163304  token_usage_record       453234               453120       yes
  386         163315  compacted                     —                    —        —
- 397         171145  token_usage_record        25103                13568       否
+ 397         171145  token_usage_record        25103                13568       no
 ```
 
-第 385 行距标记只有 11 毫秒。它的响应 ID 正好是标记指向的压缩调用。把它当作上一次普通推理，就会拿 **114** 个未缓存输入 Token 当分母。沿着同一轮次再往前找，第 381 行的分母是 **3,441**。这段切片中，恢复请求的未缓存输入为 11,535。行间时间差仅表示记录顺序，无法分离网络、排队与模型计算时间。
+Line 385 sits just 11 ms before the `compacted` marker, and its `response_id` matches the compaction call itself. Treating it as the prior ordinary request puts **114** uncached input tokens in the denominator. Stepping back within the same turn, line 381 had **3,441** uncached input tokens, while the post-compaction request (line 397) had **11,535**. Timestamp deltas reflect log ordering only and cannot separate network, queueing, and server compute latency.
 
-我把事件对应关系改成了三元组。P 是压缩前普通候选，M 是由响应 ID 确认的压缩调用，R1 是恢复后的首次普通候选。先按 ID 回填角色，再按文件内顺序寻找相邻请求。缺 ID、跨轮、换模型或中间有损坏记录时停止配对。[窗口实现](../contextscope/observe.py)保留了每种剔除原因。
+I replaced the naive pair with a strict triplet: **P** (pre-compaction ordinary candidate), **M** (the compaction call verified by `compaction_response_id`), and **R1** (first post-compaction ordinary candidate). Roles are backfilled by ID before scanning in file order; pairing stops on missing IDs, turn/model switches, or corrupt barriers. [WindowBuilder](../contextscope/observe.py) records every exclusion reason.
 
-43 个标记中，16 个缺少可用压缩响应 ID，9 个邻接窗口缺少可比的模型信息，还有 1 个发生在审查调用中。剩下 17 组来自 7 个线程。原先 17 组里的分母全部取自 M。
+Of the 43 markers, 16 lacked a usable compaction response ID, 9 had incomparable neighbor models, and 1 occurred inside a review call. The remaining **17 windows** span 7 threads—and in all 17, the v1 baseline had mistakenly used M.
 
-| 位置 | 输入 Token 中位数 | 未缓存输入 Token 中位数 | 缓存输入占比中位数 |
+| Position | Median input tokens | Median uncached input tokens | Median cached fraction |
 |---|---:|---:|---:|
 | P | 244,729 | 1,287 | 99.59% |
 | M | 245,507 | 347 | 99.90% |
@@ -37,69 +39,66 @@ line  timestamp Δms  type                input_tokens  cached_input_tokens  ID 
 | R3 | 26,211 | 1,672 | 94.92% |
 | R4 | 29,439 | 1,150 | 95.66% |
 
-每次响应的未缓存输入为 `U = input_tokens − cached_input_tokens`。最初的 33.2 来自 11,535 / 347。标题的 **8.96** 来自 11,535 / 1,287，是两个中位数之比。先逐对求比再取中位数，结果为 8.99。缓存输入占比也按每次响应分别计算，它描述 Token 复用份额，不能解释成请求命中概率。
+Per-response uncached input is `U = input_tokens − cached_input_tokens`. The erroneous 33.2x came from `11,535 / 347`. The headline **8.96x** is `11,535 / 1,287` (ratio of medians); the median of pairwise ratios is **8.99x**. Cached input fraction is computed per response and describes token reuse share, not request-level cache-hit probability.
 
-### 同一批请求，为什么看总量会得出相反印象？
+### Why the sum points in the opposite direction
 
-17 组中有 16 组的 U 上升。配对差中位数为 +10,244。用同轮、同模型、前置输入相差不超过 10% 的未压缩相邻请求做负对照，匹配到 15 组，差值中位数是 −260。每次拿掉一个线程再算，压缩组的配对差中位数仍在 +9,326 到 +10,696 之间。
+Uncached input increased in **16 of 17** windows, with a pairwise median delta of **+10,244**. Matched non-compacted adjacent pairs in the same turn and model (within ±10% prior input) matched 15/17 windows with a median delta of **−260**. Under leave-one-thread-out sensitivity, the compacted median delta stays between **+9,326** and **+10,696**.
 
-再看求和，P 合计 454,608，R1 合计 208,768，**少了 245,840**。那个唯一下降的样本从 432,654 降到了 8,228。它足以扭转总量，却没有改变大多数窗口的方向。
+Summing instead of taking medians flips the sign: `ΣU(P) = 454,608` vs. `ΣU(R1) = 208,768` (**−245,840**). The single decreasing outlier dropped from 432,654 to 8,228—enough to reverse the unweighted sum without changing the typical direction.
 
-这批日志能回答典型窗口如何变化。要估算压缩收益，还缺一个观测不到的量，即同一时刻保留历史后下一次请求的成本。P 发生在决策之前，不能代替这个反事实。M 自身还消耗了 18,653 个未缓存输入 Token。
+Observed logs describe what happened, not the unobserved counterfactual (what the next request would have cost *without* compacting). P precedes the decision and cannot stand in for that counterfactual, and M itself consumed 18,653 uncached input tokens.
 
-### 第二次误判来自跨线程事件
+### Second misattribution: cross-file guardian mirroring
 
-正式解析器第一次接入完整快照时，报告了 2,377 个冲突。检查发现，所有冲突都来自不同文件，主记录与补充事件的整份用量完全一致。补充事件带有 guardian 元数据，却没有显式线程 ID。解析器把文件所属线程填了进去，凭空制造了冲突。
+On its first full run, the strict ledger flagged 2,377 conflicts. Inspecting raw fields showed all 2,377 occurred across separate files with identical `usage` objects: the secondary `event_msg.raw_response_completed` carried guardian metadata and the same `response_id`, but no explicit `thread_id`. Inheriting the enclosing file's thread manufactured false conflicts.
 
-[修正后的字段投影](../contextscope/privacy.py)保留了这个未知值。把构造事件时的判断拆开，逻辑只有两行。
+The [corrected projection](../contextscope/adapters/codex.py) keeps unknown origins unset (`0`) rather than guessing:
 
 ```python
-explicit = self.ref("thread", p.get("thread_id"))
-thread = explicit or (self.thread if primary else 0)
+thread = self.ref("thread", p.get("thread_id")) or (self.thread if primary else 0)
 ```
 
-这里的 0 代表来源未知。[账本](../contextscope/ledger.py)仍会隔离两个显式线程 ID 不同或用量不一致的记录。一次调用同时属于自动审查和上下文压缩时，单列交集，只记一次。
+[Ledger reconciliation](../contextscope/ledger.py) still isolates records whenever two explicit thread IDs or non-null usage fields disagree, and counts responses that are both review and compaction exactly once.
 
-| 来源 | 响应数 | 输入 Token |
+| Source | Responses | Input tokens |
 |---|---:|---:|
-| 主记录 | 10,514 | 1,506,902,754 |
-| 补充完成事件 | 2,629 | 250,754,282 |
-| 两者重叠 | 2,377 | 234,254,741 |
-| 按响应 ID 合并 | 10,766 | 1,523,402,295 |
+| Primary `token_usage_record` | 10,514 | 1,506,902,754 |
+| Secondary `raw_response_completed` | 2,629 | 250,754,282 |
+| Exact overlap by `response_id` | 2,377 | 234,254,741 |
+| Deduplicated union | 10,766 | 1,523,402,295 |
 
-简单相加比并集高 **15.38%**。这是第三方读日志时会犯的错误。剩余 252 个补充事件在快照里没有主记录，仍与主账本分开报告。这里没有官方重复收费的证据。
+Naively summing both streams overcounts by **15.38%**. The remaining 252 unmatched secondary events stay in a separate view. This quantifies a local log-reading pitfall and is not evidence of duplicate billing.
 
-### 第三种错位发生在字节和 Token 之间
+### Third mismatch: bytes vs. tokens
 
-一条工具返回行占 22,172,881 B，里面的文本只有 158 B。我再次按内容类型统计，找到 6 个音频对象，仅 `audio_url` 字段就占 22,170,380 B。只给文本设上限，几乎碰不到这条记录的主体。
+The single largest tool-output line occupied **22,172,881 B** while containing only **158 B** of text—the rest was 6 `input_audio` entries whose `audio_url` fields totaled **22,170,380 B**. A text-only truncation limit barely touches it.
 
-全部 7,770 条工具返回行中，含图或音频的 712 条占 9.16%，却贡献了 754,610,443 / 781,329,509 B，即 **96.58%**。对图片 URL 做精确内容去重，能消掉的字节仅占图片 URL 总量的 2.85%（[CodexAdapter](../contextscope/adapters/codex.py) 与 [PayloadProfiler](../contextscope/observe.py) 已内置内存态 SHA-256 去重计数 `image_dedup_byte_fraction`，不落盘原始 URL 或摘要）。
+Across all 7,770 tool return lines (781,329,509 B total), the 712 lines containing images or audio (**9.16%**) contributed 754,610,443 B (**96.58%**). Exact content-hash deduplication of image URLs removes only **2.85%** of total image-URL bytes ([CodexAdapter](../contextscope/adapters/codex.py) and [PayloadProfiler](../contextscope/observe.py) compute `image_dedup_byte_fraction` strictly in memory via SHA-256 without exporting URLs or digests).
 
-这三个数字分别指导三项工作。日志读取需要限长和流式解压，工具预算需要识别媒体对象，模型成本则依赖实际用量或明确标注的模拟。用 JSONL 字节推算视觉 Token 或 HTTP 实际传输量，会把三个不同阶段的开销混为一谈。
+These three figures map to three separate boundaries: log ingestion needs bounded streaming decompression, tool budgets must recognize media payloads, and model cost must come from actual usage or explicitly labeled simulation rather than converting JSONL bytes into visual tokens or HTTP bandwidth.
 
-## 三、主流 Agent 在哪里做决定？
+## 3. Where Coding Agents Make Context Decisions
 
-**[基于公开文档/源码分析]** 下表对照公开机制。本机只对 Codex 做了轨迹取证。公开主分支可能与快照版本不同，Claude Code 和 Pi 的实际性能均为 [待实测验证]。
+**[Public docs / source analysis]** Local trace forensics cover Codex only; Claude Code and Pi runtime performance remain unmeasured locally.
 
-| 对象 | 何时处理历史 | 如何保留信息 | 对评测的影响 |
+| System | Trigger | Retention | Evaluation takeaway |
 |---|---|---|---|
-| [Codex 本地压缩路径](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) | 压缩任务构建并替换历史 | 根据摘要组织后续上下文。[API 压缩项](https://developers.openai.com/api/docs/guides/compaction/)还可能不透明 | 压缩边界、调用用量、历史快照必须分别识别。无法从日志完整还原服务端前缀 |
-| [Claude Code](https://code.claude.com/docs/en/how-claude-code-works) | 接近自动压缩窗口时摘要，也可手动指定重点 | 持久指令写入 CLAUDE.md，[工具输出可提前过滤](https://code.claude.com/docs/en/costs) | 很大的工具返回可能迅速填满新窗口，需要分别测量源头过滤和事后摘要 |
-| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) | 用窗口大小减去预留量确定触发点 | 从近期历史反向累计保留预算，旧内容进入摘要 | 触发阈值和保留长度是两个独立变量。提前触发不保证更早回本 |
+| [Codex compaction path](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) | Builds and replaces history during compaction | Organizes follow-up context around summary; [API compaction items](https://developers.openai.com/api/docs/guides/compaction/) may be opaque | Boundaries, summary calls, and snapshots must be separated; server prefixes cannot be reconstructed from logs |
+| [Claude Code](https://code.claude.com/docs/en/how-claude-code-works) | Auto-summarizes near window limit or on manual focus | Persistent instructions in `CLAUDE.md`; [pre-filtering large tool outputs](https://code.claude.com/docs/en/costs) | Single huge tool outputs can rapidly refill compacted windows; measure source filtering separately from summarization |
+| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md) | Triggers at `window − reserve` | Walks backward to fill recent-retention budget, summarizing older items | Trigger reserve and recent-retention budget are independent knobs; earlier triggers do not guarantee faster break-even |
 
-我把 Pi 的公开规则做成参考策略，预留 16,384 个模拟 Token，近期保留目标为 20,000。它只复现触发和切分原则，未运行 Pi 客户端，也没有复制其模型摘要和重试流程。
+Our reference policy **P** models Pi's public trigger/retention rule (reserve 16,384 simulated tokens, keep-recent target 20,000) without executing the Pi client or its summarization/retry loop.
 
-另一个容易过度解读的点是空闲时间。真实相邻任务中，空闲不足 5 分钟的 162 对样本，首 Token 耗时中位数为 3,314.5 毫秒。至少 30 分钟的 46 对为 8,918.5 毫秒。两组缓存输入占比中位数分别为 99.72% 和 9.60%。只保留长短两组都出现过的线程与模型组合，耗时中位数仍为 3,301 与 9,067 毫秒。
+Idle gaps also warrant caution. Across adjacent local tasks, 162 pairs with `< 5 min` idle gap had median TTFT **3,314.5 ms** (99.72% cached) vs. 46 pairs with `>= 30 min` at **8,918.5 ms** (9.60% cached). Restricting to `(thread, model)` pairs observed in both buckets kept medians at **3,301 ms** and **9,067 ms**. Per [OpenAI prompt caching docs](https://developers.openai.com/api/docs/guides/prompt-caching/), reuse depends on an active matching cache entry as well as routing, load, and network conditions, so 30 minutes is treated as an observational bin rather than a hard server TTL.
 
-根据 [OpenAI 的缓存说明](https://developers.openai.com/api/docs/guides/prompt-caching/)，相同前缀还要找到可用缓存条目，才有机会复用。任务间隔只是观测变量。路由、负载、网络和输入内容也可能变化，因此我没有把 30 分钟写成服务端固定 TTL。
+## 4. Putting Policies Back on the Same Request Stream
 
-## 四、把策略放回同一串请求里
+**[Offline simulation]** Because retention, clipping, and summarization change downstream prompts, ContextScope evaluates counterfactuals on deterministic synthetic workloads with fixed tool outputs and evidence queries, letting each policy control only visible context, cache state, and explicit retrieval.
 
-**[离线模拟结果]** 保留、裁剪与摘要会改变后续模型输出。直接套用真实轨迹下一轮的缓存读数，会让所有候选策略共享实际发生过的结果。ContextScope 采用更窄的实验，固定外部工具结果和证据查询，只让策略改变可见内容、缓存状态和取回行为。
+### Cost unit and break-even
 
-### 先定成本单位，再看回本点
-
-[回放器](../contextscope/sim.py)按顺序比较上一次请求和当前请求的完整内容块。遇到第一个不同块即停止，得到公共前缀长度 L。模拟缓存仍存活时按粒度向下取整，失效时读取量为零。实际代码如下。
+[The replay simulator](../contextscope/sim.py) compares the previous and current block lists strictly from the start to find longest common prefix `L`, quantizing to cache granularity `grain` when cache is alive:
 
 ```python
 common = prefix(previous, current)
@@ -107,71 +106,67 @@ alive = c.ttl is None or gap < c.ttl
 h = (common // c.grain) * c.grain if alive else 0
 ```
 
-用 I 表示输入、H 表示模拟缓存读取、O 表示输出。每次请求的归一化成本为
+With input `I`, simulated cached tokens `H`, and output `O`, normalized per-request cost and cumulative gain are:
 
 ```text
 C = (I − H) + r × H + w × O
-G(n) = 保留历史的累计成本 − 仅在起点压缩一次的累计成本
+G(n) = cumulative_cost(keep_history) − cumulative_cost(compact_once_at_start)
 ```
 
-默认 r = 0.1、w = 3、粒度 128。摘要、普通请求和额外取回分别入账。模拟器只比较上次请求，默认将摘要与普通请求分开缓存。以上均为实验参数。真实系统可以有多个缓存历史、不同的路由和价格。
+Defaults: `r = 0.1`, `w = 3`, `grain = 128`, separate cache domains for summary vs. ordinary calls. First break-even is the earliest step with `G(n) >= 0`; persistent break-even requires `G >= 0` through the end of the common feasible window. Overflow in either branch ends the comparison as right-censored—never zero-filled.
 
-从同一预热前缀分叉，第一个 G(n) ≥ 0 的位置是首次回本。此后一直非负才算持续回本。任一分支超容量就终止比较，记录尚未观察到回本，绝不把失败后的成本填零。
+At 16 steps under defaults, 0/30 seeds break even in `long` and `media` before overflow, whereas 30/30 break even in `resume` (19/30 reach persistent break-even at step 5). Raising `r` from `0.1` to `0.5` makes all 30/30 seeds break even across all three scenarios: cheaper cache reads make preserving stable prefixes much more competitive.
 
-默认 16 步实验里，长工具链和媒体密集场景各 30 个种子都在共同可行窗口结束前未回本。中断恢复场景 30 个种子全部回本，其中 19 个在第 5 步达到持续回本。只把 r 改成 0.5，三种场景各 30 个种子全部回本。缓存读取得越便宜，保留大段稳定前缀就越有竞争力。
+### Evidence gate before cost comparison
 
-### 先过证据检查，再比较成本
+Joint policy **S** evaluates `keep`, `ref`, `compact`, and `ref+compact` after each tool output using a 4-step lookahead driven by the median of the last 4 tool sizes—blind to future queries, answer keys, and remaining length. Baseline **F** compacts whenever projected input exceeds 80% of available capacity.
 
-联合策略 S 在每次工具结果到达后，评估保留、仅引用、整体压缩和引用后压缩。它用最近至多四次工具增量的中位数预测后续增长，没有权限读取未来查询、答案或剩余步数。引用命中查询时允许额外取回一次，取回也收费。
+Across 30 seeds at 16 steps, computing `(S − F) / F` per seed over pairs where both policies complete with 100% required facts retrievable (95% bootstrap CI over 2,000 resamples):
 
-基线 F 在预计输入超过可用容量的 80% 时压缩。以下比较共有 30 个种子，先在同一个种子上计算 (S − F) / F，再取中位数。双方均完成且每个必要事实都可取回才进入比较。95% 区间按种子做 2,000 次重采样。
-
-| 16 步场景 | 有效配对 | 载荷变化 | 未缓存输入变化 | 成本变化 | 成本变化 95% 区间 |
+| 16-step scenario | Eligible pairs | Payload bytes | Uncached input | Normalized cost | 95% CI |
 |---|---:|---:|---:|---:|---:|
-| 长工具链 | 24/30 | 0.00% | +14.86% | +7.52% | −9.96% 至 +9.41% |
-| 中断恢复 | 30/30 | 0.00% | −21.58% | −17.79% | −19.89% 至 −16.14% |
-| 媒体密集 | 26/30 | −44.55% | −22.08% | −8.49% | −10.38% 至 −5.01% |
+| Long toolchain | 24/30 | 0.00% | +14.86% | +7.52% | −9.96% to +9.41% |
+| Interrupted resume | 30/30 | 0.00% | −21.58% | **−17.79%** | −19.89% to −16.14% |
+| Media-heavy | 26/30 | −44.55% | −22.08% | **−8.49%** | −10.38% to −5.01% |
 
-和 Pi 风格策略比较，长工具链上 S 的成本反而高 21.89%（27 个有效配对）。换个对手，结论也会变。完整矩阵有 15 组配置、14 种场景长度和 30 个种子，共 6,300 例。种子在配置间复用，不能把它们当成 6,300 名用户。
+Against Pi-style **P**, S costs **+21.89%** more on `long` (27 eligible pairs)—baseline choice matters. Full matrix covers 15 configs × 14 scenario/length pairs × 30 seeds (6,300 runs; seeds are shared across configs and are not 6,300 independent users).
 
-在媒体场景里，只做字节截断的策略拿到了 **98.75%** 的缓存输入占比中位数，证据召回率却是零。生成器刻意把证据放在工具结果尾部，且媒体块都超过预算。这个压力测试暴露了尾部丢失风险。S 的首次可见召回率中位数也只有 43.75%，额外取回次数中位数为 9，才把最终召回率中位数带到 100%。30 次运行中仍有 2 次没保全证据。
+In `media`, pure byte-clipping **B** achieves **98.75%** median cached fraction with **0%** evidence recall because the generator deliberately places required facts at the tail of over-budget media blocks. S reaches **43.75%** median first-pass recall, performs a median of **9** retrievals to bring final median recall to **100%**, and still misses full evidence on 2/30 seeds.
 
-到 64 步，F 和 S 在三类场景均能跑完，却没有一对保全全部证据。默认合成摘要最多容纳 8 个事实或引用。媒体场景两者的召回率中位数分别降至 68.75% 和 73.44%。此时成本表应留空。证据可得性也只是代理指标，真实修复是否通过仓库测试仍需单独验证。
+At **64 steps**, F and S complete all 30 seeds yet preserve 100% evidence on **0/30** seeds because default summaries hold at most 8 fact/reference atoms (media recall drops to 68.75% for F and 73.44% for S). Cost deltas are intentionally withheld when quality fails.
 
-### 第 16 步为什么又压了一次？
+### Why did step 16 compact again?
 
-种子 17 的长工具链最能说明问题。S 让总输入减少了 7.71%，成本却提高了 12.03%。打开逐动作记录就能定位多出的那笔钱。
+Seed 17 of `long` isolates the failure mode: S cuts total input by **7.71%** yet raises total cost by **12.03%**.
 
-| 策略 | 发生压缩的步次 | 累计输入 | 未缓存输入 | 普通请求成本 | 摘要成本 | 累计成本 |
+| Policy | Compaction steps | Total input | Uncached input | Ordinary cost | Summary cost | Total cost |
 |---|---|---:|---:|---:|---:|---:|
-| 固定阈值 F | 3、13 | 1,086,471 | 324,103 | 224,756.2 | 187,871.6 | 412,627.8 |
-| 联合策略 S | 1、9、16 | 1,002,758 | 385,158 | 223,916.8 | 238,361.2 | 462,278.0 |
-| 延后预测兜底 D | 4、15 | 1,193,526 | 337,078 | 232,184.2 | 202,826.6 | 435,010.8 |
+| Fixed threshold F | 3, 13 | 1,086,471 | 324,103 | 224,756.2 | 187,871.6 | 412,627.8 |
+| Joint policy S | 1, 9, 16 | 1,002,758 | 385,158 | 223,916.8 | 238,361.2 | 462,278.0 |
+| Delayed fallback D | 4, 15 | 1,193,526 | 337,078 | 232,184.2 | 202,826.6 | 435,010.8 |
 
-普通请求只省了 839.4，摘要多花 50,489.6，净增加 49,650.2。最后一次摘要发生在任务结束前。策略此时还在预测接下来的请求。
+Ordinary calls saved 839.4 while summaries cost 50,489.6 more (+49,650.2 net) because S triggered a final compaction at step 16 without knowing the task was about to end. Inside the 4-step rollout, the `keep` branch charged an anticipated future summary as soon as forecast input crossed 80% capacity, making immediate compaction appear cheaper.
 
-问题藏在预测分支里。对“现在保留”做四步预测时，模拟器一旦发现后续输入会跨过 80% 的阈值，就把未来一次摘要的代价算进当前候选。这样一来，立即压缩可能显得更便宜。若任务在预测窗口结束前停止，这笔未来费用根本不会发生。
+Variant **D** (`forecast_at_capacity=True`) delays the *lookahead's* fallback trigger from 80% to full capacity without changing live limits. Held-out validation on unseen seeds **30–59**:
 
-我做了单因素变体 D。把预测内部的兜底规则从 80% 阈值改到容量上限，实际窗口、价格和预测步数保持一致。种子 17 少做了一次摘要，成本仍比 F 高 5.42%。再固定这项改动，用没参与排障的种子 30–59 复测。
-
-| 16 步场景 | F、S、D 都保全证据 | D 相对 S 的成本变化 | 95% 区间 |
+| 16-step scenario | Eligible F/S/D | D vs. S cost delta | 95% CI |
 |---|---:|---:|---:|
-| 长工具链 | 26/30 | **−6.66%** | −11.56% 至 −4.14% |
-| 中断恢复 | 30/30 | **+42.30%** | +35.25% 至 +46.34% |
-| 媒体密集 | 19/30 | +11.23% | −2.12% 至 +19.81% |
+| Long toolchain | 26/30 | **−6.66%** | −11.56% to −4.14% |
+| Interrupted resume | 30/30 | **+42.30%** | +35.25% to +46.34% |
+| Media-heavy | 19/30 | +11.23% | −2.12% to +19.81% |
 
-所以 D 留在可选实验里。缓存可用时，延后摘要能多利用几步稳定前缀。缓存失效时，保留下来的长输入也可能带来更多未缓存计算。后者是对机制的解释，不能凭这一张表确定线上根因。
+Because D regresses sharply on `resume`, it stays an opt-in ablation.
 
-还有一条消融结果推翻了我最初的归因。16 步中断恢复场景里，忽略当前空闲间隔后，30 个配对的累计成本都没变。把预测窗口缩到一步，成本中位数却上升了 63.88%。把摘要与主请求改为共享缓存域，S 相对 F 的变化从 −17.79% 变成 +0.86%。可以说结果依赖缓存环境，但没有证据把收益归给“读到了空闲时间”。
+Ablation also falsified our initial hypothesis about idle gaps: ignoring the current idle gap in `decide()` changed 0/30 `resume` pairs (**0.00%** delta), whereas shrinking the lookahead horizon to 1 step raised median cost by **+63.88%** and sharing the summary cache domain flipped S vs. F from **−17.79%** to **+0.86%**. The gain depends on lookahead and cache-domain structure, not explicit idle-gap branching.
 
-从[实验记录与复现命令](EXPERIMENTS.md)运行完整套件和留出实验。只想排查种子 17 时，运行下面一条，查看 `report.json` 中 `scenario=long` 的 `steps.F.records` 与 `steps.S.records`。输出目录需要是新目录。
+See [Experiments & Reproduction](EXPERIMENTS.md) for the full suite commands, or inspect seed 17 directly with:
 
 ```bash
 python -m benchmarks.run --suite quick --details --output results/trace-demo
 ```
 
-## 五、能迁移到下一个 Harness 的三条原则
+## 5. Three Transferable Harness Principles
 
-1. **先给每次调用定身份，再给它算成本。** 保存响应 ID、来源线程、调用角色和观测位置。允许缺失，隔离冲突。一次跨文件误归因就足以让 2,377 个可核验的响应从账本消失。
-2. **把压缩当成跨请求决策。** 分开报告普通推理、摘要与取回，记录首次回本、持续回本和容量终止。尤其要测只剩一步的情形，策略通常不知道任务何时结束。
-3. **让信息损失决定哪些收益可以报告。** 同时展示全样本完成率、必要证据召回和有效配对数。下一步应把长距离回查失败的样本转成带仓库测试的评测任务。只有通过任务验证的策略差异，才适合进一步构造用于后训练的偏好对。
+1. **Assign call identity before counting cost.** Keep `response_id`, explicit origin thread, role, and stream source separate; allow missing values and isolate conflicts. One cross-file ownership bug was enough to hide 2,377 valid responses.
+2. **Treat compaction as a multi-step decision.** Account separately for ordinary inference, summary generation, and retrieval; track first break-even, persistent break-even, and end-of-horizon truncation.
+3. **Gate cost claims on evidence retention.** Always pair cost savings with full-sample feasibility, evidence recall, and eligible pair counts. Future work should promote long-horizon recall failures into repo-level coding tasks verified by real test suites before constructing post-training preference pairs.

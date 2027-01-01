@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "contextscope"
+version = "0.1.0"
+description = "Offline Codex trace accounting and cache-aware context policy experiments"
+requires-python = ">=3.11"
+dependencies = ["zstandard>=0.19,<1"]
+
+[project.optional-dependencies]
+test = ["pytest>=7.4,<10"]
+
+[project.scripts]
+contextscope = "contextscope.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["contextscope*", "benchmarks*"]
+
+[tool.setuptools.package-data]
+benchmarks = ["scenarios/*.json", "expected/*.json*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
+
+[tool.mypy]
+strict = true
+packages = ["contextscope", "benchmarks"]
